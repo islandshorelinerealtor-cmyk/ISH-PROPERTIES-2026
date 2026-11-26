@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-labelledby="title description">
+  <title id="title">ISH Properties</title>
+  <desc id="description">ISH Properties and Island Shoreline lettering rotates around a stationary house mark.</desc>
+  <defs>
+    <path id="circlePath" d="M 100,100 m -79,0 a 79,79 0 1,1 158,0 a 79,79 0 1,1 -158,0" />
+  </defs>
+  <g fill="#171717" font-family="Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="2">
+    <text>
+      <textPath href="#circlePath" textLength="440" lengthAdjust="spacing">ISH PROPERTIES • ISLAND SHORELINE • ISH PROPERTIES •</textPath>
+    </text>
+    <animateTransform attributeName="transform" type="rotate" from="0 100 100" to="360 100 100" dur="18s" repeatCount="indefinite" />
+  </g>
+  <path d="M100 56 135 84v54H65V84z" fill="#d99a00" stroke="#171717" stroke-width="2" stroke-linejoin="round" />
+  <path d="M100 65 127 87v42H73V87z" fill="#fff" />
+  <path d="M84 94h32v35H84z" fill="#d99a00" />
+  <path d="M90 100h20v23H90z" fill="#fff" />
+</svg>

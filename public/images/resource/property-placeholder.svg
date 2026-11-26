@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title">
+  <title id="title">Property image coming soon</title>
+  <rect width="640" height="420" fill="#f3f3f3"/>
+  <path d="M170 220 320 95l150 125v120H170z" fill="#d9d9d9"/>
+  <path d="M260 340V235h120v105" fill="#a06f49"/>
+  <path d="M140 220 320 70l180 150" fill="none" stroke="#111" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

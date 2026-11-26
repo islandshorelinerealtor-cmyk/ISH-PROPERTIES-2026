@@ -1,0 +1,137 @@
+# Supabase and Cloudflare setup
+
+The production site is a static Cloudflare Worker with a small Worker handler for property previews and the properties sitemap. Public listing queries and the admin browser use Supabase directly with the public anon key. No Node server, service-role key, database password, or Google client secret is needed in the browser or repository.
+
+## 1. Create the Supabase project
+
+1. Create a Supabase project and enable two-factor authentication on the Supabase owner account.
+2. Record the project's region for the privacy notice. Update `[TO BE CONFIRMED]` in the generated `/privacy-policy/` after confirming the region.
+3. In **Project Settings → API**, copy the **Project URL** and the **anon/public key** (either the legacy anon key or the new publishable key).
+4. Edit `public/config.js` and replace only its two placeholder strings:
+   - `url`: the Project URL.
+   - `anonKey`: the anon/public key.
+5. Never put a `service_role`/secret key, database password, Google client secret, or access token in `config.js`, `.env`, the Worker, or Git.
+
+`public/config.js` is the only project file that contains the public Supabase URL and anon key. The Cloudflare Worker reads that public config asset for its server-side public-read requests.
+
+## 2. Create the database and Storage policies
+
+Open **SQL Editor → New query**, paste all of [`supabase/listings-schema.sql`](../supabase/listings-schema.sql), and run it. The script creates the `listings` and `admin_emails` tables, update trigger, indexes, verified-Google admin check, public facets RPC, RLS policies, and the public `listing-images` bucket with a 5 MB limit and JPEG/PNG/WebP MIME restrictions.
+
+Verify in **Storage → listing-images → Policies** that:
+
+- Public reads are allowed.
+- Insert, update, and delete policies require `public.is_admin()`.
+- The bucket is public, limited to 5 MB, and allows only `image/jpeg`, `image/png`, and `image/webp`.
+
+The admin dashboard removes stored image objects before deleting a listing row. Deleting a row manually in the SQL editor does not invoke the Storage API and therefore does not remove its image files; use the dashboard delete action or separately remove the listing's objects in Storage.
+
+## 3. Add the first administrator
+
+After confirming the exact Google account email, run this in the Supabase SQL Editor:
+
+```sql
+insert into public.admin_emails (email)
+values (lower(trim('YOUR_GOOGLE_ACCOUNT_EMAIL')))
+on conflict (email) do nothing;
+```
+
+Use the email address only; do not add a Google client ID or secret to this table. To remove an administrator:
+
+```sql
+delete from public.admin_emails
+where email = lower(trim('GOOGLE_ACCOUNT_EMAIL_TO_REMOVE'));
+```
+
+The allowlist is intentionally not editable in the website dashboard. RLS prevents public writes; only a Supabase project owner using the SQL Editor can manage it.
+
+## 4. Configure Google sign-in
+
+### Google Cloud Console
+
+Create an OAuth client with type **Web application**:
+
+- **Authorized JavaScript origins**
+  - `https://islandshoreline.org`
+  - `http://localhost:3000` (local Wrangler testing only)
+- **Authorized redirect URI**
+  - Copy the exact callback shown by Supabase at **Authentication → Sign In / Providers → Google**. It has this project-specific form: `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`.
+
+The real production origin is `https://islandshoreline.org`. The Supabase project reference is not present in this workspace, so the callback's project-specific hostname must be copied from your Supabase dashboard; do not guess it.
+
+### Supabase Dashboard
+
+1. Open **Authentication → Sign In / Providers → Google** and enable Google.
+2. Enter the Google OAuth **Client ID** and **Client Secret only in this Supabase dashboard form**.
+3. Open **Authentication → URL Configuration**:
+   - **Site URL:** `https://islandshoreline.org`
+   - **Redirect URLs:**
+     - `https://islandshoreline.org/admin-api/dashboard.html`
+     - `http://localhost:3000/admin-api/dashboard.html` (local testing only)
+4. Save the settings. Sign-in uses PKCE and returns to the exact dashboard URL.
+
+The dashboard calls the `is_admin()` RPC after restoring the session. A false result signs the browser out and shows the generic message “This Google account is not authorized.” Authorization is also enforced by listing and Storage RLS, not by the dashboard UI.
+
+## 5. Build and deploy the Cloudflare Worker
+
+From the project directory in PowerShell:
+
+```powershell
+npm ci
+npm run build:cloudflare
+npx wrangler login
+npm run deploy:cloudflare
+```
+
+`wrangler.jsonc` binds the generated `cloudflare-site` directory as static assets, routes the Worker to `islandshoreline.org` and `www.islandshoreline.org`, and runs the Worker first so it can resolve the static route manifest, public snapshot APIs, property previews, and `/sitemap-properties.xml`. The Worker canonicalizes `www` to the root domain.
+
+The configured deploy name is `ish-properties-supabase`. Confirm the Cloudflare account and route ownership before deploying; the route entries send both site hostnames to this Worker. Do not add a Supabase service key to Wrangler variables.
+
+For local testing after `npm ci`:
+
+```powershell
+npm run build:cloudflare
+npm run dev:cloudflare
+```
+
+Configure the local Supabase redirect URL and use `http://localhost:3000/admin-api/login.html`. If port 3000 is already in use, use another port and add that exact dashboard URL to Supabase's Redirect URLs and the local origin to Google Cloud.
+
+## 6. Admin access recovery
+
+- **Lost Google account:** use the Supabase owner account with 2FA to add a new, verified Google email to `admin_emails`; sign in with that Google account, verify access, then remove the old address.
+- **Google sign-in provider outage:** there is deliberately no password or permanent bypass in the website. SQL Editor changes alone cannot make Google available. Restore the Google provider or wait for it to recover; the Supabase owner account and SQL Editor are the administrative recovery channel.
+- **Lost Supabase owner access:** follow Supabase's account recovery process. There is no embedded backdoor.
+
+## 7. Backups and restore
+
+The current Supabase plan for this project cannot be read from this repository. Check **Project → Billing / Subscription** in the Supabase dashboard. Supabase's [backup documentation](https://supabase.com/docs/guides/platform/backups) currently states:
+
+- **Free:** no automatic daily database backups; regularly export data yourself.
+- **Pro:** automatic daily database backups, 7 days of retention.
+- **Team:** automatic daily database backups, 14 days of retention.
+- **Enterprise:** automatic daily database backups, up to 30 days of retention.
+
+Database backups do not back up Storage object bytes. Confirm your selected plan and retention in your own dashboard before relying on them.
+
+The dashboard's JSON and CSV exports include listing metadata and image URLs, not the image files. For a restore:
+
+1. Restore the desired database backup from **Database → Backups** if the project plan provides it, or import a previously exported JSON file from the admin dashboard.
+2. Restore/re-upload the corresponding image objects to **Storage → listing-images**. Confirm that each listing's `images` URLs point to existing objects.
+3. Verify RLS and Storage policies, then test one published listing and one draft while logged out.
+
+No automatic backup job or service-role key is included. If a future automated backup needs a service-role key, obtain explicit approval first and store it only as a protected GitHub Actions secret.
+
+## 8. Roll back a Cloudflare deployment
+
+The Cloudflare Worker keeps previous versions. To roll back traffic without deleting the Supabase project or its listing data:
+
+```powershell
+npx wrangler deployments list --name ish-properties-supabase
+npx wrangler rollback PREVIOUS_VERSION_ID --name ish-properties-supabase --yes
+```
+
+Replace `PREVIOUS_VERSION_ID` with the known-good version ID from the deployments list. The rollback changes the Worker version serving the site; it does not restore or delete database rows or Storage objects. If the SQL schema itself needs a rollback, review and run an explicit migration in the Supabase SQL Editor only after taking a backup.
+
+## 9. Existing non-listing content
+
+The current Express/SQLite application also served enquiries/email, reviews, settings, blog content, and citizenship/residency content. This migration moves listing data, Google admin login, and listing images to Supabase; it does not migrate those other edit APIs. The Worker serves their last static build snapshot, so changes to those sections require a new build until their separate backends are migrated. Contact forms continue to rely on the existing Web3Forms integration and its public form configuration.

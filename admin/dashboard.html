@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Property dashboard | ISH Properties</title>
+  <link rel="stylesheet" href="/admin-api/admin.css">
+  <link rel="stylesheet" href="/assets/css/leaflet.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+  <script defer src="/config.js"></script>
+  <script defer src="/js/supabase-client.js"></script>
+  <script defer src="/assets/js/leaflet.js"></script>
+  <script defer src="/admin-api/supabase-dashboard.js"></script>
+</head>
+<body class="admin-page">
+  <main id="auth-check" class="login-page">
+    <section class="login-card">
+      <div class="brand">ISH Properties <span>Island Shoreline</span></div>
+      <h1 id="auth-title">Checking your session</h1>
+      <p id="auth-message">The dashboard is shown only after your Google account is verified and authorized.</p>
+      <a id="auth-login-link" class="button button-primary full" href="/admin-api/login.html" hidden>Go to sign in</a>
+    </section>
+  </main>
+  <div id="admin-shell" class="admin-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">ISH Properties <span>Island Shoreline</span></div>
+      <nav id="navigation" aria-label="Admin sections">
+        <button data-view="dashboard" class="active" type="button">Overview</button>
+        <button data-view="listings" type="button">Listings</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <span id="user-name"></span>
+        <button id="logout" class="button button-outline full" type="button">Log out</button>
+      </div>
+    </aside>
+    <main class="main-content">
+      <header class="topbar">
+        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open menu">☰</button>
+        <div><p class="eyebrow">ISH PROPERTIES</p><h1 id="view-title">Overview</h1></div>
+        <a class="button button-outline" href="/" target="_blank" rel="noopener">View website</a>
+      </header>
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      <section id="view" aria-live="polite"></section>
+    </main>
+  </div>
+</body>
+</html>

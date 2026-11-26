@@ -1,0 +1,43 @@
+{
+  "name": "island-shoreline-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Island Shoreline Property Ltd website and content administration",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "build:netlify": "node scripts/build-static-site.js netlify-site",
+    "build:cloudflare": "node scripts/build-static-site.js cloudflare-site",
+    "dev:cloudflare": "wrangler dev --port 3000 --config wrangler.jsonc",
+    "deploy:cloudflare": "wrangler deploy --config wrangler.jsonc",
+    "seed": "node scripts/seed.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "compression": "^1.7.4",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "google-auth-library": "^11.3.4",
+    "helmet": "^8.0.0",
+    "leaflet": "1.9.4",
+    "multer": "^2.0.2",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.10.0",
+    "sanitize-html": "^2.14.0",
+    "sharp": "^0.33.5",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "wrangler": "4.168.0"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "sharp@0.33.5": true
+  }
+}

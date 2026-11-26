@@ -1,0 +1,77 @@
+{
+  "items": [
+    {
+      "label": "Home",
+      "url": "/",
+      "status": "published"
+    },
+    {
+      "label": "Listings",
+      "status": "published",
+      "children": [
+        { "label": "Grid layout", "url": "/grid-layout/", "status": "published" },
+        { "label": "List layout", "url": "/list-layout/", "status": "published" },
+        { "label": "Map view", "url": "/map-view/", "status": "published" }
+      ]
+    },
+    {
+      "label": "Citizenship",
+      "status": "published",
+      "children": [
+        {
+          "label": "Citizenship by Investment",
+          "status": "published",
+          "children": [
+            { "label": "Dominica Citizenship", "url": "/citizenship/dominica/", "status": "published" },
+            { "label": "St. Lucia Citizenship", "url": "/citizenship/st-lucia/", "status": "published" },
+            { "label": "Saint Kitts & Nevis Citizenship", "url": "/citizenship/saint-kitts-and-nevis/", "status": "published" },
+            { "label": "Grenada Citizenship", "url": "/citizenship/grenada/", "status": "published" },
+            { "label": "Antigua & Barbuda Citizenship", "url": "/citizenship/antigua-and-barbuda/", "status": "published" },
+            { "label": "Turkey Citizenship", "url": "/citizenship/turkey/", "status": "published" },
+            { "label": "Vanuatu Citizenship", "url": "/citizenship/vanuatu/", "status": "published" },
+            { "label": "Nauru Citizenship", "url": "/citizenship/nauru/", "status": "published" },
+            { "label": "Egypt Citizenship", "url": "/citizenship/egypt/", "status": "published" },
+            { "label": "Botswana Citizenship", "url": "/citizenship/botswana/", "status": "published" }
+          ]
+        },
+        {
+          "label": "Residency by Investment",
+          "status": "published",
+          "children": [
+            { "label": "Portugal Residency", "url": "/residency/portugal/", "status": "published" },
+            { "label": "Cyprus Permanent Residency", "url": "/residency/cyprus-permanent-residency/", "status": "published" },
+            { "label": "Hungary Guest Investor Residence Permit", "url": "/residency/hungary-guest-investor-residence-permit/", "status": "published" },
+            { "label": "Greece Golden Visa Program", "url": "/residency/greece-golden-visa-program/", "status": "published" },
+            { "label": "Latvia Residency", "url": "/residency/latvia/", "status": "published" },
+            { "label": "Malta Residency", "url": "/residency/malta/", "status": "published" },
+            { "label": "Panama Residency", "url": "/residency/panama/", "status": "published" },
+            { "label": "Bulgaria Residency", "url": "/residency/bulgaria/", "status": "published" },
+            {
+              "label": "France Residency",
+              "status": "published",
+              "children": [
+                { "label": "Talent Passport - Business Creation", "url": "/residency/france-talent-passport-business-creation/", "status": "published" },
+                { "label": "Visa D", "url": "/residency/france-visa-d/", "status": "published" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "About",
+      "url": "/about/",
+      "status": "published"
+    },
+    {
+      "label": "Blog",
+      "url": "/blog/",
+      "status": "published"
+    },
+    {
+      "label": "Contact",
+      "url": "/contact/",
+      "status": "published"
+    }
+  ]
+}

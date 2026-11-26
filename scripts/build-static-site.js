@@ -1,0 +1,584 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const net = require('node:net');
+const crypto = require('node:crypto');
+const { spawn, spawnSync, execFileSync } = require('node:child_process');
+
+const root = path.resolve(__dirname, '..');
+const sourceDirectory = path.join(root, 'public');
+const cliOutputDirectory = require.main === module ? process.argv[2] : null;
+const outputDirectory = path.resolve(root, cliOutputDirectory || 'cloudflare-site');
+const pageFiles = [
+  'index.html',
+  'index-2.html',
+  'index-3.html',
+  'news-details.html',
+  'news-grid.html',
+  'page-404.html',
+  'page-about.html',
+  'page-contact.html',
+  'page-faq.html',
+  'page-project-details.html',
+  'page-projects.html',
+  'page-service-details.html',
+  'page-services.html',
+  'page-testimonial.html'
+];
+const assetDirectories = ['css', 'documents', 'fonts', 'images', 'js'];
+const assetDirectoryNames = new Set(assetDirectories);
+const pageFileNames = new Set(pageFiles);
+const originalSiteHosts = new Set(['islandshoreline.org', 'www.islandshoreline.org']);
+const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
+const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
+const staticApiPath = '/__static_api.json';
+const staticRoutesPath = '/__static_routes.json';
+const currentPageAliases = new Map([
+  ['/index-2.html', '/'],
+  ['/index-3.html', '/'],
+  ['/about.html', '/about/'],
+  ['/page-about.html', '/about/'],
+  ['/contact.html', '/contact/'],
+  ['/page-contact.html', '/contact/'],
+  ['/grid-layout.html', '/grid-layout/'],
+  ['/listings-grid.html', '/grid-layout/'],
+  ['/list-layout.html', '/list-layout/'],
+  ['/listings-list.html', '/list-layout/'],
+  ['/map-view.html', '/map-view/'],
+  ['/listings-map.html', '/map-view/'],
+  ['/page-projects.html', '/grid-layout/'],
+  ['/news-grid.html', '/blog/'],
+  ['/news-details.html', '/blog/'],
+  ['/blog.html', '/blog/'],
+  ['/page-404.html', '/404.html'],
+  ['/privacy-policy.html', '/privacy-policy/'],
+  ['/terms-of-use.html', '/terms-of-use/']
+]);
+const coreRoutes = [
+  ['/', 'index.html'],
+  ['/about/', 'page-about.html'],
+  ['/contact/', 'page-contact.html'],
+  ['/grid-layout/', 'routes/grid-layout.html'],
+  ['/list-layout/', 'routes/list-layout.html'],
+  ['/map-view/', 'routes/map-view.html'],
+  ['/blog/', 'news-grid.html'],
+  ['/privacy-policy/', 'routes/privacy-policy.html'],
+  ['/terms-of-use/', 'routes/terms-of-use.html'],
+  ['/404.html', '404.html'],
+  ['/property.html', 'property.html'],
+  ['/sitemap.xml', 'sitemap.xml'],
+  ['/sitemap-pages.xml', 'sitemap-pages.xml'],
+  ['/sitemap-properties.xml', 'sitemap-properties.xml'],
+  ['/robots.txt', 'robots.txt']
+];
+
+function splitSuffix(value) {
+  const index = value.search(/[?#]/);
+  return index < 0
+    ? { pathname: value, suffix: '' }
+    : { pathname: value.slice(0, index), suffix: value.slice(index) };
+}
+
+function rewriteOriginalSiteUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return value;
+  }
+  if (!originalSiteHosts.has(url.hostname.toLowerCase())) return value;
+
+  const { pathname, search, hash } = url;
+  const aliases = new Map([
+    ['/', '/index.html'],
+    ['/about', '/page-about.html'],
+    ['/about/', '/page-about.html'],
+    ['/contact', '/page-contact.html'],
+    ['/contact/', '/page-contact.html'],
+    ['/projects', '/page-projects.html'],
+    ['/projects/', '/page-projects.html'],
+    ['/blog', '/news-grid.html'],
+    ['/blog/', '/news-grid.html']
+  ]);
+  return `${aliases.get(pathname) || pathname}${search}${hash}`;
+}
+
+function rewriteHtmlReference(value) {
+  const siteUrl = rewriteOriginalSiteUrl(value);
+  if (siteUrl !== value) value = siteUrl;
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) return value;
+
+  const { pathname, suffix } = splitSuffix(value);
+  const normalizedPath = path.posix.normalize(pathname.replace(/\\/g, '/'));
+  if (currentPageAliases.has(normalizedPath)) return `${currentPageAliases.get(normalizedPath)}${suffix}`;
+  const relativePath = normalizedPath.replace(/^\/+/, '');
+  const firstSegment = relativePath.split('/')[0];
+
+  if (assetDirectoryNames.has(firstSegment)) return `/assets/${relativePath}${suffix}`;
+  if (pageFileNames.has(relativePath)) return `/${relativePath}${suffix}`;
+  if (pathname.startsWith('/')) return `${normalizedPath}${suffix}`;
+  return `${normalizedPath}${suffix}`;
+}
+
+function rewriteCssReference(value, sourcePath) {
+  const siteUrl = rewriteOriginalSiteUrl(value);
+  if (siteUrl !== value) return siteUrl;
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) return value;
+  if (value.startsWith('/assets/')) return value;
+
+  const { pathname, suffix } = splitSuffix(value);
+  const normalizedPath = pathname.startsWith('/')
+    ? path.posix.normalize(pathname.replace(/^\/+/, ''))
+    : path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath), pathname));
+  return `/assets/${normalizedPath}${suffix}`;
+}
+
+function rewriteHtml(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<meta\b(?=[^>]*\bname\s*=\s*["']generator["'])[^>]*>/gi, '')
+    .replace(/<link\b[^>]*(?:wp-json|xmlrpc|oembed|(?:comments?[-/]?)?feed|edituri)[^>]*>/gi, '')
+    .replace(/<script\b(?=[^>]*\bsrc\s*=\s*["'][^"']*\/xmlrpc\.php)[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/images\/banner\/hero-bg\s*\(1\)\.jpg/gi, 'images/banner/hero-bg-1-1.jpg')
+    .replace(/\b(href|src|poster|action|data-src|data-bg|data-background|srcset)\s*=\s*(["'])(.*?)\2/gi,
+      (match, attribute, quote, value) => {
+        const rewritten = attribute.toLowerCase() === 'srcset'
+          ? value.split(',').map(candidate => {
+            const [url, ...descriptors] = candidate.trim().split(/\s+/);
+            return [rewriteHtmlReference(url), ...descriptors].join(' ');
+          }).join(', ')
+          : rewriteHtmlReference(value);
+        return `${attribute}=${quote}${rewritten}${quote}`;
+      })
+    .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (_match, quote, value) =>
+      `url(${quote}${rewriteCssReference(value.trim(), '')}${quote})`);
+}
+
+function rewriteCss(css, sourcePath) {
+  return css
+    .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (_match, quote, value) =>
+      `url(${quote}${rewriteCssReference(value.trim(), sourcePath)}${quote})`)
+    .replace(/(@import\s+)(["'])([^"']+)\2/gi, (_match, prefix, quote, value) =>
+      `${prefix}${quote}${rewriteCssReference(value.trim(), sourcePath)}${quote}`);
+}
+
+function copyDirectory(source, destination) {
+  if (!fs.existsSync(source)) return;
+  fs.cpSync(source, destination, { recursive: true });
+}
+
+function copyAdminSite() {
+  const adminDirectory = path.join(root, 'admin');
+  const adminOutputDirectory = path.join(outputDirectory, 'admin-api');
+  fs.rmSync(adminOutputDirectory, { recursive: true, force: true });
+  fs.mkdirSync(adminOutputDirectory, { recursive: true });
+  for (const file of ['login.html', 'dashboard.html', 'admin.css', 'supabase-login.js', 'supabase-dashboard.js']) {
+    fs.copyFileSync(path.join(adminDirectory, file), path.join(adminOutputDirectory, file));
+  }
+  fs.copyFileSync(path.join(sourceDirectory, 'config.js'), path.join(outputDirectory, 'config.js'));
+
+  const leafletDirectory = path.join(root, 'node_modules', 'leaflet', 'dist');
+  fs.copyFileSync(path.join(leafletDirectory, 'leaflet.css'), path.join(outputDirectory, 'assets', 'css', 'leaflet.css'));
+  fs.copyFileSync(path.join(leafletDirectory, 'leaflet.js'), path.join(outputDirectory, 'assets', 'js', 'leaflet.js'));
+  copyDirectory(path.join(leafletDirectory, 'images'), path.join(outputDirectory, 'assets', 'css', 'images'));
+  copyDirectory(path.join(leafletDirectory, 'images'), path.join(outputDirectory, 'assets', 'js', 'images'));
+}
+
+function rewritePublishedCss(directory) {
+  const assetRoot = path.join(directory, 'assets');
+  const cssRoot = path.join(assetRoot, 'css');
+  if (!fs.existsSync(cssRoot)) return;
+  const visit = currentDirectory => {
+    for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
+      const currentPath = path.join(currentDirectory, entry.name);
+      if (entry.isDirectory()) {
+        visit(currentPath);
+      } else if (entry.isFile() && /\.css$/i.test(entry.name)) {
+        const sourcePath = path.relative(assetRoot, currentPath).replace(/\\/g, '/');
+        fs.writeFileSync(currentPath, rewriteCss(fs.readFileSync(currentPath, 'utf8'), sourcePath));
+      }
+    }
+  };
+  visit(cssRoot);
+}
+
+function writeOutputFile(relativePath, contents) {
+  const destination = path.join(outputDirectory, relativePath);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, contents);
+}
+
+function collectCountryRoutes(items, routes = []) {
+  for (const item of items) {
+    if (item.status === 'published' && /^\/(?:citizenship|residency)\/[a-z0-9-]+\/?$/i.test(item.url || '')) {
+      const route = item.url.endsWith('/') ? item.url : `${item.url}/`;
+      routes.push([route, `routes${route.slice(0, -1)}.html`]);
+    }
+    if (item.children) collectCountryRoutes(item.children, routes);
+  }
+  return routes;
+}
+
+function getBuildVersion() {
+  const candidates = [
+    process.env.CLOUDFLARE_BUILD_GIT_COMMIT_SHA,
+    process.env.CF_PAGES_COMMIT_SHA,
+    process.env.GITHUB_SHA
+  ].filter(Boolean);
+  const version = candidates.length
+    ? candidates[0]
+    : execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  if (!/^[a-f0-9]{7,40}$/i.test(version)) throw new Error('Could not determine a valid Git commit hash for version.txt.');
+  return version;
+}
+
+async function findAvailablePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(error => error ? reject(error) : resolve(address.port));
+    });
+  });
+}
+
+async function waitForServer(baseUrl, child, logs) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`Temporary content server exited early:\n${logs.join('')}`);
+    }
+    try {
+      const response = await fetch(`${baseUrl}/`);
+      if (response.ok) return;
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  }
+  throw new Error(`Temporary content server did not start:\n${logs.join('')}`);
+}
+
+function runSeed(dataDirectory, environment) {
+  const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'seed.js')], {
+    cwd: os.tmpdir(),
+    encoding: 'utf8',
+    env: { ...environment, DATA_DIRECTORY: dataDirectory }
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`Static export seed failed:\n${result.stdout || ''}${result.stderr || ''}`);
+  }
+}
+
+async function renderServerPage(baseUrl, route, expectedStatus = 200) {
+  const response = await fetch(new URL(route, baseUrl), { redirect: 'manual' });
+  if (response.status !== expectedStatus) {
+    throw new Error(`Static export request ${route} returned ${response.status}, expected ${expectedStatus}`);
+  }
+  return response.text();
+}
+
+async function collectApiSnapshot(baseUrl) {
+  const endpoints = [
+    '/api/public/settings',
+    '/api/public/site-config',
+    '/api/public/sections/home',
+    '/api/public/sections/about',
+    '/api/public/listings',
+    '/api/public/posts',
+    '/api/public/countries/country-citizenship',
+    '/api/public/countries/country-residency',
+    '/api/google-reviews'
+  ];
+  const snapshot = {};
+  for (const endpoint of endpoints) {
+    const response = await fetch(new URL(endpoint, baseUrl));
+    if (!response.ok) throw new Error(`Static export API request ${endpoint} returned ${response.status}`);
+    snapshot[endpoint] = await response.json();
+  }
+  return snapshot;
+}
+
+function resolvePublishedReference(outputPath, value) {
+  if (!value || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) return null;
+  const rewritten = rewriteOriginalSiteUrl(value);
+  const { pathname } = splitSuffix(rewritten);
+  if (!pathname) return null;
+  const decodedPath = decodeURIComponent(pathname);
+  const localPath = decodedPath.startsWith('/')
+    ? decodedPath.replace(/^\/+/, '')
+    : decodedPath;
+  return path.resolve(outputPath, localPath || 'index.html');
+}
+
+function auditPublishedSite(directory = outputDirectory) {
+  const errors = [];
+  const routeManifestFile = path.join(directory, staticRoutesPath.slice(1));
+  const routeManifest = fs.existsSync(routeManifestFile)
+    ? JSON.parse(fs.readFileSync(routeManifestFile, 'utf8'))
+    : { routes: {} };
+  const routeMap = routeManifest.routes || {};
+  const htmlFiles = [...new Set([
+    ...Object.values(routeMap).filter(target => /\.html$/i.test(target)).map(target => path.join(directory, target.replace(/^\/+/, ''))),
+    path.join(directory, '404.html')
+  ])];
+  if (!htmlFiles.length) htmlFiles.push(...pageFiles.map(file => path.join(directory, file)));
+  function checkReference(fromFile, value) {
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) return;
+    const target = resolvePublishedReference(directory, value);
+    if (!target || fs.existsSync(target)) return;
+    const rewritten = rewriteOriginalSiteUrl(value);
+    const { pathname } = splitSuffix(rewritten);
+    const normalized = path.posix.normalize(pathname.startsWith('/') ? pathname : `/${pathname}`);
+    const routePath = normalized.endsWith('/') ? normalized : `${normalized}/`;
+    const isKnownRoute = routeMap[normalized] || routeMap[routePath]
+      || (routeManifest.apiEndpoints || []).includes(normalized)
+      || normalized === '/data/nav.json'
+      || /^\/api\/public\/(?:posts|listings)\/[a-z0-9-]+$/i.test(normalized);
+    if (!isKnownRoute) {
+      errors.push(`${path.relative(directory, fromFile)} -> ${value}`);
+    }
+  }
+
+  for (const htmlFile of htmlFiles) {
+    if (!fs.existsSync(htmlFile)) {
+      errors.push(`${path.relative(directory, htmlFile)} is missing`);
+      continue;
+    }
+    const html = fs.readFileSync(htmlFile, 'utf8');
+    for (const match of html.matchAll(/\b(?:href|src|poster|action|data-src|data-bg|data-background)\s*=\s*["']([^"']+)["']/gi)) {
+      checkReference(htmlFile, match[1]);
+    }
+    for (const match of html.matchAll(/\bsrcset\s*=\s*["']([^"']+)["']/gi)) {
+      for (const candidate of match[1].split(',')) checkReference(htmlFile, candidate.trim().split(/\s+/)[0]);
+    }
+    for (const match of html.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
+      checkReference(htmlFile, match[1].trim());
+    }
+    for (const match of html.matchAll(/\b(?:href|src|poster|action|data-src|data-bg|data-background)\s*=\s*["']([^"']+)["']/gi)) {
+      if (match[1].startsWith('../')) {
+        errors.push(`${path.relative(directory, htmlFile)} contains a parent-relative URL: ${match[1]}`);
+      }
+    }
+  }
+
+  const cssRoot = path.join(directory, 'assets', 'css');
+  if (fs.existsSync(cssRoot)) {
+    const visitStylesheets = currentDirectory => {
+      for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
+        const currentPath = path.join(currentDirectory, entry.name);
+        if (entry.isDirectory()) {
+          visitStylesheets(currentPath);
+        } else if (entry.isFile() && /\.css$/i.test(entry.name)) {
+          const css = fs.readFileSync(currentPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+          for (const asset of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
+            checkReference(currentPath, asset[1].trim());
+          }
+          for (const imported of css.matchAll(/@import\s+(?:url\()?["']([^"']+)["']/gi)) {
+            checkReference(currentPath, imported[1].trim());
+          }
+        }
+      }
+    };
+    visitStylesheets(cssRoot);
+  }
+
+  return [...new Set(errors)];
+}
+
+function buildEnvironment(dataDirectory, uploadDirectory, port) {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (/^(?:SESSION_SECRET|ADMIN_EMAILS|GOOGLE_|SMTP_|COMPANY_INBOX|GTM_ID|WEB3FORMS_|OAUTH_)/i.test(name)) {
+      delete env[name];
+    }
+  }
+  return {
+    ...env,
+    NODE_ENV: 'development',
+    PORT: String(port),
+    SITE_URL: siteConfig.siteUrl,
+    DATA_DIRECTORY: dataDirectory,
+    UPLOAD_DIRECTORY: uploadDirectory,
+    SESSION_SECRET: crypto.randomBytes(48).toString('hex'),
+  };
+}
+
+async function buildStaticSite() {
+  fs.mkdirSync(outputDirectory, { recursive: true });
+
+  for (const directory of assetDirectories) {
+    copyDirectory(path.join(sourceDirectory, directory), path.join(outputDirectory, 'assets', directory));
+  }
+  copyAdminSite();
+  rewritePublishedCss(outputDirectory);
+
+  const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-export-'));
+  const dataDirectory = path.join(tempDirectory, 'data');
+  const uploadDirectory = path.join(tempDirectory, 'uploads');
+  let child;
+  try {
+    fs.mkdirSync(dataDirectory, { recursive: true });
+    fs.mkdirSync(uploadDirectory, { recursive: true });
+    const port = await findAvailablePort();
+    const environment = buildEnvironment(dataDirectory, uploadDirectory, port);
+    runSeed(dataDirectory, environment);
+    const logs = [];
+    child = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
+      cwd: tempDirectory,
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    child.stdout.on('data', chunk => logs.push(chunk.toString()));
+    child.stderr.on('data', chunk => logs.push(chunk.toString()));
+    const baseUrl = `http://127.0.0.1:${port}`;
+    await waitForServer(baseUrl, child, logs);
+    const routes = [...coreRoutes, ...collectCountryRoutes(navigationConfig.items)];
+    for (const [route, outputFile] of routes) {
+      const expectedStatus = route === '/404.html' ? 404 : 200;
+      const body = await renderServerPage(baseUrl, route, expectedStatus);
+      const html = /\.html$/i.test(outputFile) ? rewriteHtml(body) : body;
+      writeOutputFile(outputFile, html);
+    }
+
+    const apiSnapshot = await collectApiSnapshot(baseUrl);
+    const posts = Array.isArray(apiSnapshot['/api/public/posts']) ? apiSnapshot['/api/public/posts'] : [];
+    const listings = Array.isArray(apiSnapshot['/api/public/listings']) ? apiSnapshot['/api/public/listings'] : [];
+    for (const post of posts) {
+      if (!/^[a-z0-9-]+$/i.test(post.slug || '')) continue;
+      const route = `/blog/${post.slug}/`;
+      const outputFile = `routes/blog/${post.slug}.html`;
+      writeOutputFile(outputFile, rewriteHtml(await renderServerPage(baseUrl, route)));
+      routes.push([route, outputFile]);
+    }
+    for (const listing of listings) {
+      if (!/^[a-z0-9-]+$/i.test(listing.slug || '')) continue;
+      const route = `/property/${listing.slug}/`;
+      const outputFile = `routes/property/${listing.slug}.html`;
+      writeOutputFile(outputFile, rewriteHtml(await renderServerPage(baseUrl, route)));
+      routes.push([route, outputFile]);
+    }
+
+    routeManifest = {
+      routes: Object.fromEntries(routes.map(([route, outputFile]) => [route, `/${outputFile.replace(/\\/g, '/')}`])),
+      apiEndpoints: Object.keys(apiSnapshot)
+    };
+    for (const [route, target] of Object.entries({
+      '/index-2.html': '/index.html',
+      '/index-3.html': '/index.html',
+      '/about': '/page-about.html',
+      '/about.html': '/page-about.html',
+      '/contact': '/page-contact.html',
+      '/contact.html': '/page-contact.html',
+      '/projects': '/routes/grid-layout.html',
+      '/projects/': '/routes/grid-layout.html',
+      '/blog': '/news-grid.html',
+      '/blog.html': '/news-grid.html',
+      '/index.html': '/index.html',
+      '/page-about.html': '/page-about.html',
+      '/page-contact.html': '/page-contact.html',
+      '/page-projects.html': '/routes/grid-layout.html',
+      '/property.html': '/property.html',
+      '/grid-layout.html': '/routes/grid-layout.html',
+      '/list-layout.html': '/routes/list-layout.html',
+      '/map-view.html': '/routes/map-view.html',
+      '/listings-grid.html': '/routes/grid-layout.html',
+      '/listings-list.html': '/routes/list-layout.html',
+      '/listings-map.html': '/routes/map-view.html',
+      '/news-grid.html': '/news-grid.html',
+      '/news-details.html': '/news-grid.html',
+      '/privacy-policy.html': '/routes/privacy-policy.html',
+      '/terms-of-use.html': '/routes/terms-of-use.html',
+      '/page-privacy-policy.html': '/routes/privacy-policy.html',
+      '/page-terms-of-use.html': '/routes/terms-of-use.html'
+    })) {
+      routeManifest.routes[route] = target;
+    }
+    for (const [route, target] of Object.entries(routeManifest.routes)) {
+      if (/^\/(?:blog|property|citizenship|residency)\/[^/]+\/$/.test(route)) {
+        routeManifest.routes[route.slice(0, -1)] = target;
+        routeManifest.routes[`${route.slice(0, -1)}.html`] = target;
+      } else if (route !== '/' && route.endsWith('/')) {
+        routeManifest.routes[route.slice(0, -1)] = target;
+      }
+    }
+    writeOutputFile(staticApiPath.slice(1), JSON.stringify(apiSnapshot));
+    writeOutputFile(staticRoutesPath.slice(1), JSON.stringify(routeManifest));
+    writeOutputFile('data/nav.json', JSON.stringify(navigationConfig));
+    writeOutputFile('health.txt', 'ok\n');
+    writeOutputFile('version.txt', `${getBuildVersion()}\n`);
+    writeOutputFile('robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${siteConfig.siteUrl}/sitemap.xml\n`);
+  } finally {
+    if (child) {
+      child.kill();
+      await new Promise(resolve => {
+        if (child.exitCode !== null) return resolve();
+        child.once('exit', resolve);
+        setTimeout(resolve, 2000).unref();
+      });
+    }
+    fs.rmSync(tempDirectory, { recursive: true, force: true });
+  }
+
+  const manifestPath = path.join(sourceDirectory, 'site.webmanifest');
+  if (fs.existsSync(manifestPath)) {
+    const manifest = fs.readFileSync(manifestPath, 'utf8')
+      .replace(/(["'])\/images\//g, '$1/assets/images/');
+    fs.writeFileSync(path.join(outputDirectory, 'site.webmanifest'), manifest);
+  }
+
+  fs.writeFileSync(path.join(outputDirectory, '_headers'), [
+    '/*',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
+    '',
+    '/admin-api/*',
+    '  Cache-Control: no-store',
+    '  X-Robots-Tag: noindex, nofollow',
+    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co https://accounts.google.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
+    '',
+    '/config.js',
+    '  Cache-Control: no-store',
+    '',
+    '',
+    '/assets/*',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+    '/*.html',
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    ''
+  ].join('\n'));
+
+  fs.writeFileSync(path.join(outputDirectory, '_redirects'), [
+    '/about /page-about.html 301',
+    '/about/ /page-about.html 301',
+    '/contact /page-contact.html 301',
+    '/contact/ /page-contact.html 301',
+    '/services /page-services.html 301',
+    '/services/ /page-services.html 301',
+    '/projects /page-projects.html 301',
+    '/projects/ /page-projects.html 301',
+    '/blog /news-grid.html 301',
+    '/blog/ /news-grid.html 301',
+    '/testimonials /page-testimonial.html 301',
+    '/testimonials/ /page-testimonial.html 301',
+    ''
+  ].join('\n'));
+
+  const errors = auditPublishedSite(outputDirectory);
+  if (errors.length) throw new Error(`Static site has broken local references:\n${errors.join('\n')}`);
+  return outputDirectory;
+}
+
+if (require.main === module) {
+  buildStaticSite()
+    .then(destination => console.log(`Static site built and checked: ${path.relative(root, destination)}`))
+    .catch(error => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+}
+
+module.exports = { auditPublishedSite, buildStaticSite, pageFiles };

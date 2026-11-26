@@ -1,0 +1,41 @@
+{
+  "siteUrl": "https://islandshoreline.org",
+  "analytics": {
+    "gtmId": ""
+  },
+  "business": {
+    "name": "Island Shoreline Property Ltd",
+    "brand": "ISH Properties",
+    "email": "info@ishproperties.com.ng",
+    "phoneDisplay": "0909 171 7821",
+    "phoneLink": "+2349091717821",
+    "whatsappBase": "https://wa.me/2349091717821",
+    "address": "97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos, Nigeria",
+    "coordinates": {
+      "latitude": 6.4305271,
+      "longitude": 3.4164295,
+      "verified": false
+    },
+    "hours": [
+      {
+        "label": "Monday to Friday",
+        "opens": "08:00",
+        "closes": "17:00"
+      },
+      {
+        "label": "Saturday and Sunday",
+        "opens": "10:00",
+        "closes": "16:00"
+      }
+    ],
+    "socials": [
+      "https://www.facebook.com/ISHproperties",
+      "https://www.instagram.com/ishproperties",
+      "https://www.linkedin.com/company/island-shoreline-ltd/",
+      "https://youtube.com/@islandshoreline"
+    ]
+  },
+  "integrations": {
+    "web3formsAccessKey": ""
+  }
+}
