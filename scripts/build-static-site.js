@@ -6,10 +6,12 @@ const crypto = require('node:crypto');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
-require('dotenv').config({ path: path.join(root, '.env') });
 const sourceDirectory = path.join(root, 'public');
 const cliOutputDirectory = require.main === module ? process.argv[2] : null;
 const outputDirectory = path.resolve(root, cliOutputDirectory || 'cloudflare-site');
+if (!['cloudflare-site', 'netlify-site'].includes(path.relative(root, outputDirectory))) {
+  throw new Error('Static output must target cloudflare-site or netlify-site.');
+}
 const pageFiles = [
   'index.html',
   'index-2.html',
@@ -222,6 +224,7 @@ function collectCountryRoutes(items, routes = []) {
 
 function getBuildVersion() {
   const candidates = [
+    process.env.WORKERS_CI_COMMIT_SHA,
     process.env.CLOUDFLARE_BUILD_GIT_COMMIT_SHA,
     process.env.CF_PAGES_COMMIT_SHA,
     process.env.GITHUB_SHA
@@ -321,6 +324,42 @@ function resolvePublishedReference(outputPath, value) {
 
 function auditPublishedSite(directory = outputDirectory) {
   const errors = [];
+  const forbiddenDirectories = new Set(['.git', '.wrangler', 'node_modules', 'private', 'secrets', 'server', 'uploads']);
+  const secretPatterns = [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
+    /\bSUPABASE_SERVICE_ROLE_KEY\b/i,
+    /\bsb_secret_[A-Za-z0-9_-]{10,}/i,
+    /\bGOOGLE_CLIENT_SECRET\b\s*[:=]\s*["'][^"']+/i,
+    /\bSMTP_PASSWORD\b\s*[:=]\s*["'][^"']+/i,
+    /\bSESSION_SECRET\b\s*[:=]\s*["'][^"']+/i
+  ];
+  const textExtensions = new Set(['.css', '.html', '.js', '.json', '.txt', '.xml']);
+  function auditOutputTree(currentDirectory) {
+    if (!fs.existsSync(currentDirectory)) return;
+    for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
+      const currentPath = path.join(currentDirectory, entry.name);
+      if (entry.isDirectory()) {
+        if (forbiddenDirectories.has(entry.name.toLowerCase())) {
+          errors.push(`${path.relative(directory, currentPath)} is a server-only directory`);
+        } else {
+          auditOutputTree(currentPath);
+        }
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (/^\.env(?:$|\.)/i.test(entry.name) ||
+          /\.(?:sqlite(?:-(?:shm|wal))?|db(?:-(?:shm|wal))?|pem|key|p12|pfx|log)$/i.test(entry.name)) {
+        errors.push(`${path.relative(directory, currentPath)} is a local-only file`);
+        continue;
+      }
+      if (!textExtensions.has(path.extname(entry.name).toLowerCase())) continue;
+      const contents = fs.readFileSync(currentPath, 'utf8');
+      if (secretPatterns.some(pattern => pattern.test(contents))) {
+        errors.push(`${path.relative(directory, currentPath)} contains a server secret`);
+      }
+    }
+  }
+  auditOutputTree(directory);
   const routeManifestFile = path.join(directory, staticRoutesPath.slice(1));
   const routeManifest = fs.existsSync(routeManifestFile)
     ? JSON.parse(fs.readFileSync(routeManifestFile, 'utf8'))
@@ -395,13 +434,10 @@ function auditPublishedSite(directory = outputDirectory) {
 }
 
 function buildEnvironment(dataDirectory, uploadDirectory, port) {
-  const env = { ...process.env };
-  for (const name of Object.keys(env)) {
-    // The Web3Forms access key is required by the browser-side form handler.
-    if (/^(?:SESSION_SECRET|ADMIN_EMAILS|GOOGLE_|SMTP_|COMPANY_INBOX|GTM_ID|WEB3FORMS_|OAUTH_)/i.test(name) &&
-        name !== 'WEB3FORMS_ACCESS_KEY') {
-      delete env[name];
-    }
+  const env = {};
+  // Keep the renderer's inherited environment limited to platform essentials.
+  for (const name of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPROFILE']) {
+    if (process.env[name]) env[name] = process.env[name];
   }
   return {
     ...env,
@@ -410,11 +446,13 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
     SITE_URL: siteConfig.siteUrl,
     DATA_DIRECTORY: dataDirectory,
     UPLOAD_DIRECTORY: uploadDirectory,
+    STATIC_SITE_BUILD: '1',
     SESSION_SECRET: crypto.randomBytes(48).toString('hex'),
   };
 }
 
 async function buildStaticSite() {
+  fs.rmSync(outputDirectory, { recursive: true, force: true });
   fs.mkdirSync(outputDirectory, { recursive: true });
 
   for (const directory of assetDirectories) {

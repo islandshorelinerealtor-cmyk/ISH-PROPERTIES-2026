@@ -12,7 +12,7 @@ The production site is a static Cloudflare Worker with a small Worker handler fo
    - `anonKey`: the anon/public key.
 5. Never put a `service_role`/secret key, database password, Google client secret, or access token in `config.js`, `.env`, the Worker, or Git.
 
-`public/config.js` is the only project file that contains the public Supabase URL and anon key. The Cloudflare Worker reads that public config asset for its server-side public-read requests.
+`public/config.js` is the only project file that contains the public Supabase URL and anon key. The Cloudflare Worker reads that public config asset for its server-side public-read requests. These values are public, not service credentials; RLS must enforce access.
 
 ## 2. Create the database and Storage policies
 
@@ -83,9 +83,16 @@ npx wrangler login
 npm run deploy:cloudflare
 ```
 
+For the Cloudflare dashboard's Workers Builds settings, use:
+
+- **Build command:** `npm run build:cloudflare`
+- **Deploy command:** `npx wrangler deploy`
+
+The static build is self-contained: it creates a temporary SQLite database and uploads directory, uses committed page/data inputs, and does not read `.env` or pass deployment secrets to the rendering server. `cloudflare-site/` is generated and gitignored; `version.txt` records the commit hash. The build audits routes, local links, and server-only/secret files before returning successfully.
+
 `wrangler.jsonc` binds the generated `cloudflare-site` directory as static assets, routes the Worker to `islandshoreline.org` and `www.islandshoreline.org`, and runs the Worker first so it can resolve the static route manifest, public snapshot APIs, property previews, and `/sitemap-properties.xml`. The Worker canonicalizes `www` to the root domain.
 
-The configured deploy name is `ish-properties-supabase`. Confirm the Cloudflare account and route ownership before deploying; the route entries send both site hostnames to this Worker. Do not add a Supabase service key to Wrangler variables.
+The current Worker is named `ish-properties-2026` and uses `workers.dev`; no custom-domain routes are configured. Requests to this Worker canonicalize `www` to the root hostname, but production traffic will not reach it until a custom domain or route is added in Cloudflare. Do not add a Supabase service key to Wrangler variables.
 
 For local testing after `npm ci`:
 
@@ -132,6 +139,8 @@ npx wrangler rollback PREVIOUS_VERSION_ID --name ish-properties-supabase --yes
 
 Replace `PREVIOUS_VERSION_ID` with the known-good version ID from the deployments list. The rollback changes the Worker version serving the site; it does not restore or delete database rows or Storage objects. If the SQL schema itself needs a rollback, review and run an explicit migration in the Supabase SQL Editor only after taking a backup.
 
-## 9. Existing non-listing content
+## 9. Static deployment boundaries and forms
 
-The current Express/SQLite application also served enquiries/email, reviews, settings, blog content, and citizenship/residency content. This migration moves listing data, Google admin login, and listing images to Supabase; it does not migrate those other edit APIs. The Worker serves their last static build snapshot, so changes to those sections require a new build until their separate backends are migrated. Contact forms continue to rely on the existing Web3Forms integration and its public form configuration.
+The Cloudflare Worker does not run `server/index.js`, Express, SQLite, or the Node admin/auth/content APIs. It does implement selected public listing endpoints and uses the static snapshot for other pages. The static admin UI talks directly to Supabase; login requires Google OAuth, the admin allowlist, and the configured RLS policies. Listing reads, admin data changes, and image uploads require the Supabase project URL/public anon key, schema, and Storage policies to be configured.
+
+Blog, settings, reviews, and citizenship/residency content come from the build snapshot; changes require a rebuild. The public contact form submits directly to Web3Forms and requires its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`. The build does not load `.env`; this Web3Forms key is client-visible by design and must not be confused with a private server secret. Node-only enquiry storage/email and other Express endpoints are unavailable on the static Worker.

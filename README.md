@@ -27,7 +27,9 @@ npm run build:cloudflare
 npm run deploy:cloudflare
 ```
 
-The Worker config contains the production routes for `islandshoreline.org` and `www.islandshoreline.org`. Confirm Cloudflare account and route ownership before deploying. See the setup guide for OAuth, Storage, backup, and recovery steps.
+For Cloudflare Workers Builds, set **Build command** to `npm run build:cloudflare` and **Deploy command** to `npx wrangler deploy`. The build creates the ignored `cloudflare-site/` directory before Wrangler deploys it. It seeds a temporary database and upload directory from committed source data; it does not load `.env` or use local database/uploads.
+
+The current Worker config enables the `workers.dev` hostname and does not bind the production domain routes. Add the custom-domain routes only when you are ready to connect `islandshoreline.org`. See the setup guide for OAuth, Storage, backup, and recovery steps.
 
 ## Public routes and admin
 
@@ -35,7 +37,7 @@ Canonical public routes remain `/`, `/about/`, `/contact/`, `/blog/`, `/grid-lay
 
 Admin login: `/admin-api/login.html`. The dashboard requires a verified Google account in `public.admin_emails`. It supports listing CRUD, publishing, image management, search/filter/pagination, bulk actions, and JSON/CSV export.
 
-The Express/SQLite source remains for the static content build and legacy development only; it is not deployed with the Worker. Other CMS content and enquiries still depend on their existing static snapshot/Web3Forms integrations and are not migrated to Supabase by this change.
+The admin UI uses Supabase Auth, database, and Storage directly; it can work on the static Worker when Supabase, Google OAuth, and the required RLS policies are configured. The Node/Express API, SQLite sessions/content, server-side uploads, and Node-only CMS/enquiry endpoints are not deployed. The Worker implements selected public listing APIs and serves static snapshots for other content. Web3Forms needs its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`; the static build deliberately does not read `.env`.
 
 ## Checks
 

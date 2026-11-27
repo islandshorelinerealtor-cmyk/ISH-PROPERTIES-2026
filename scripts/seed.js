@@ -1,4 +1,4 @@
-require('dotenv').config();
+if (process.env.STATIC_SITE_BUILD !== '1') require('dotenv').config();
 const fs = require('node:fs');
 const path = require('node:path');
 const db = require('../server/db');

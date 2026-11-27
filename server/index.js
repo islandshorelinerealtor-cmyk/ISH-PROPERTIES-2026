@@ -1,4 +1,4 @@
-require('dotenv').config();
+if (process.env.STATIC_SITE_BUILD !== '1') require('dotenv').config();
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -1781,7 +1781,11 @@ function setMeta(html, title, description, image, url, options = {}) {
     siteUrl: baseUrl,
     analytics: { gtmId: process.env.GTM_ID || siteConfig.analytics.gtmId },
     business: siteConfig.business,
-    integrations: { web3formsAccessKey: process.env.WEB3FORMS_ACCESS_KEY || siteConfig.integrations.web3formsAccessKey || '' }
+    integrations: {
+      web3formsAccessKey: process.env.STATIC_SITE_BUILD === '1'
+        ? siteConfig.integrations.web3formsAccessKey || ''
+        : process.env.WEB3FORMS_ACCESS_KEY || siteConfig.integrations.web3formsAccessKey || ''
+    }
   }).replace(/</g, '\\u003c');
   const navigation = menuForRequest(requestPath);
   html = replaceMainNavigation(html, navigation.markup);

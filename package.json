@@ -6,6 +6,7 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
+    "build": "npm run build:cloudflare",
     "build:netlify": "node scripts/build-static-site.js netlify-site",
     "build:cloudflare": "node scripts/build-static-site.js cloudflare-site",
     "dev:cloudflare": "wrangler dev --port 3000 --config wrangler.jsonc",

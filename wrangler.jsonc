@@ -1,16 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "ish-properties-supabase",
+  "name": "ish-properties-2026",
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-25",
-  "workers_dev": false,
-  "routes": [
-    { "pattern": "islandshoreline.org/*", "zone_name": "islandshoreline.org" },
-    { "pattern": "www.islandshoreline.org/*", "zone_name": "islandshoreline.org" }
-  ],
+  "workers_dev": true,
   "assets": {
     "directory": "./cloudflare-site",
     "binding": "ASSETS",
-    "run_worker_first": true
+    "run_worker_first": true,
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
   }
 }
