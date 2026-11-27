@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
+require('dotenv').config({ path: path.join(root, '.env') });
 const sourceDirectory = path.join(root, 'public');
 const cliOutputDirectory = require.main === module ? process.argv[2] : null;
 const outputDirectory = path.resolve(root, cliOutputDirectory || 'cloudflare-site');
@@ -297,6 +298,12 @@ async function collectApiSnapshot(baseUrl) {
     if (!response.ok) throw new Error(`Static export API request ${endpoint} returned ${response.status}`);
     snapshot[endpoint] = await response.json();
   }
+  const settings = snapshot['/api/public/settings'];
+  for (const key of ['logo', 'favicon']) {
+    if (typeof settings[key] === 'string' && settings[key].startsWith('/images/')) {
+      settings[key] = `/assets${settings[key]}`;
+    }
+  }
   return snapshot;
 }
 
@@ -390,7 +397,9 @@ function auditPublishedSite(directory = outputDirectory) {
 function buildEnvironment(dataDirectory, uploadDirectory, port) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(?:SESSION_SECRET|ADMIN_EMAILS|GOOGLE_|SMTP_|COMPANY_INBOX|GTM_ID|WEB3FORMS_|OAUTH_)/i.test(name)) {
+    // The Web3Forms access key is required by the browser-side form handler.
+    if (/^(?:SESSION_SECRET|ADMIN_EMAILS|GOOGLE_|SMTP_|COMPANY_INBOX|GTM_ID|WEB3FORMS_|OAUTH_)/i.test(name) &&
+        name !== 'WEB3FORMS_ACCESS_KEY') {
       delete env[name];
     }
   }

@@ -28,6 +28,12 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.match(about, /Our Services/);
   assert.match(about, /Our Success Story/);
   assert.match(contact, /info@ishproperties\.com\.ng/);
+  assert.match(contact, /<form id="contact_form"[^>]*action="https:\/\/api\.web3forms\.com\/submit"[^>]*data-web3forms/);
+  assert.doesNotMatch(contact, /action="#"/);
+  assert.match(contact, /web3formsAccessKey/);
+  if (process.env.WEB3FORMS_ACCESS_KEY) {
+    assert.ok(contact.includes(JSON.stringify(process.env.WEB3FORMS_ACCESS_KEY)));
+  }
   assert.equal(fs.existsSync(path.join(output, 'assets', 'css', 'style.css')), true);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'documents', 'island-shoreline-profile-2024.pdf')), true);
   assert.equal(routes.routes['/about/'], '/page-about.html');
@@ -35,7 +41,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(routes.routes['/citizenship/dominica/'], '/routes/citizenship/dominica.html');
   assert.equal(routes.routes['/property.html'], '/property.html');
   assert.equal(Array.isArray(api['/api/public/posts']), true);
-  assert.equal(api['/api/public/settings'].logo, '/images/logo.png');
+  assert.equal(api['/api/public/settings'].logo, '/assets/images/logo.png');
+  assert.equal(api['/api/public/settings'].favicon, '/assets/images/favicon.png');
   assert.match(home, /supabase-js@2\.119\.2/);
   assert.match(config, /YOUR_PROJECT_REF/);
   assert.equal(fs.existsSync(path.join(output, 'property.html')), true);

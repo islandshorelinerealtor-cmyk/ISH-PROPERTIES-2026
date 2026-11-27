@@ -236,7 +236,14 @@ test('contact form submits to Web3Forms without overriding property enquiries', 
   const site = path.join(root, 'public');
   const contactScript = fs.readFileSync(path.join(site, 'js', 'contact-web3forms.js'), 'utf8');
   const contentScript = fs.readFileSync(path.join(site, 'js', 'admin-content.js'), 'utf8');
+  const contactPage = fs.readFileSync(path.join(site, 'page-contact.html'), 'utf8');
   assert.match(server, /data-web3forms/);
+  assert.match(contactPage, /action="https:\/\/api\.web3forms\.com\/submit"[^>]*data-web3forms/);
+  assert.doesNotMatch(contactPage, /action="#"/);
+  for (const field of ['name', 'email', 'phone', 'subject', 'message']) {
+    assert.match(contactPage, new RegExp(`name="${field}"`));
+  }
+  assert.match(contactPage, /role="status" aria-live="polite"/);
   assert.match(contactScript, /new FormData\(form\)/);
   assert.match(contactScript, /formData\.set\('access_key', accessKey\)/);
   assert.match(contactScript, /formData\.set\('subject'/);

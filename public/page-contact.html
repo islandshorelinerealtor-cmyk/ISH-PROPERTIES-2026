@@ -199,39 +199,18 @@
                 <div class="h2">Send us a message</div>
               </div>
               <!-- Contact Form -->
-              <form id="contact_form" name="contact_form" action="#" method="post">
-                <div class="row">
-                  <div class="col-sm-6">
-                    <div class="mb-3">
-                      <input name="form_name" class="form-control" type="text" placeholder="Enter Name">
-                    </div>
-                  </div>
-                  <div class="col-sm-6">
-                    <div class="mb-3">
-                      <input name="form_email" class="form-control required email" type="email" placeholder="Enter Email">
-                    </div>
-                  </div>
+              <form id="contact_form" class="ish-enquiry-form ish-contact-form" action="https://api.web3forms.com/submit" method="post" data-web3forms>
+                <div class="ish-contact-fields">
+                  <label>Full name<input name="name" class="form-control" type="text" placeholder="Your full name" required maxlength="120" autocomplete="name"></label>
+                  <label>Email<input name="email" class="form-control" type="email" placeholder="you@email.com" required maxlength="254" autocomplete="email"></label>
+                  <label>Phone<input name="phone" class="form-control" type="tel" placeholder="Your phone number" maxlength="40" autocomplete="tel"></label>
+                  <label>Subject<input name="subject" class="form-control" type="text" placeholder="What is this regarding?" maxlength="200"></label>
+                  <label class="ish-contact-message">Message<textarea name="message" class="form-control" rows="7" placeholder="How can we help you?" required maxlength="5000"></textarea></label>
                 </div>
-                <div class="row">
-                  <div class="col-sm-6">
-                    <div class="mb-3">
-                      <input name="form_subject" class="form-control required" type="text" placeholder="Enter Subject">
-                    </div>
-                  </div>
-                  <div class="col-sm-6">
-                    <div class="mb-3">
-                      <input name="form_phone" class="form-control" type="text" placeholder="Enter Phone">
-                    </div>
-                  </div>
-                </div>
-                <div class="mb-3">
-                  <textarea name="form_message" class="form-control required" rows="7" placeholder="Enter Message"></textarea>
-                </div>
-                <div class="mb-5">
-                  <input name="form_botcheck" class="form-control" type="hidden" value="" />
-                  <button type="submit" name="form_botcheck" class="btn-style-one mb-2 mb-sm-0 wow fadeInUp" data-loading-text="Please wait...">Send message <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></button>
-                  <button type="reset" name="form_botcheck" class="btn-style-one wow fadeInUp" data-loading-text="Please wait...">Reset<span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></button>
-                </div>
+                <label class="ish-consent"><input name="privacyConsent" type="checkbox" required><span>I agree to the <a href="/privacy-policy/">Privacy Policy</a> and consent to ISH Properties contacting me about this enquiry.</span></label>
+                <input class="ish-honeypot" type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true">
+                <button type="submit" class="btn-style-one mb-2 mb-sm-0 wow fadeInUp">Send message <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></button>
+                <p class="ish-form-feedback" role="status" aria-live="polite" tabindex="-1"></p>
               </form>
               <!-- Contact Form Validation-->
             </div>
