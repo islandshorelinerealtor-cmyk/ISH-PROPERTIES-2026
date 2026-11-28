@@ -1,4 +1,6 @@
-if (process.env.STATIC_SITE_BUILD !== '1') require('dotenv').config();
+require('dotenv').config();
+const { readAuthConfig } = require('./auth-config');
+const authConfig = readAuthConfig();
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,11 +21,18 @@ const {
   cleanHtml, slugify, validate, emailSchema, slugSchema, objectSchema, z
 } = require('./security');
 const {
-  requireAuth, requireSuperAdmin, csrfProtection, audit,
-  IDLE_TIMEOUT_MS, ABSOLUTE_TIMEOUT_MS
+  requireAuth, requireSuperAdmin, createLogoutHandler, csrfProtection, audit, hasValidAdminSession
 } = require('./middleware');
 const { detectFile, extensionMatches } = require('./media');
-const { getAdminEmails, hashNonce, verifyGoogleCredential } = require('./google-auth');
+const { getAdminEmails, createGoogleOAuthHandlers } = require('./google-auth');
+const {
+  IDLE_TIMEOUT_MS,
+  ABSOLUTE_TIMEOUT_MS,
+  ADMIN_SESSION_COOKIE_NAME,
+  ADMIN_SESSION_COOKIE_PATH,
+  adminSessionCookieOptions,
+  clearAdminSessionCookieOptions
+} = require('./session-config');
 const siteConfig = require('../data/site-config.json');
 
 const app = express();
@@ -78,37 +87,34 @@ class SqliteSessionStore extends SessionStore {
   }
 }
 
-if (process.env.NODE_ENV === 'production' && (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)) {
-  throw new Error('SESSION_SECRET must contain at least 32 characters in production.');
-}
-if (process.env.NODE_ENV === 'production' && !getAdminEmails().length) {
-  throw new Error('ADMIN_EMAILS must contain at least one valid email address in production.');
-}
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
 app.disable('x-powered-by');
-app.use(helmet({
+const cspDirectives = {
+  defaultSrc: ["'self'"],
+  baseUri: ["'self'"],
+  objectSrc: ["'none'"],
+  frameAncestors: ["'self'"],
+  formAction: ["'self'"],
+  reportUri: ['/api/csp-report'],
+  imgSrc: ["'self'", 'data:', 'blob:', 'https:', 'https://*.supabase.co'],
+  fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+  styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
+  scriptSrc: ["'self'", "'unsafe-inline'", 'https://static.cloudflareinsights.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://elfsightcdn.com', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net'],
+  connectSrc: ["'self'", 'https://api.web3forms.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://region1.google-analytics.com', 'https://elfsight.com', 'https://*.elfsight.com', 'https://elfsightcdn.com', 'https://*.elfsightcdn.com', 'https://*.openstreetmap.org', 'https://*.zohopublic.com', 'https://*.supabase.co'],
+  frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com', 'https://www.openstreetmap.org', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://*.zohopublic.com', 'https://forms.zoho.com'],
+  upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null
+};
+const helmetOptions = {
   contentSecurityPolicy: {
     reportOnly: true,
-    directives: {
-      defaultSrc: ["'self'"],
-      baseUri: ["'self'"],
-      objectSrc: ["'none'"],
-      frameAncestors: ["'self'"],
-      formAction: ["'self'"],
-      reportUri: ['/api/csp-report'],
-      imgSrc: ["'self'", 'data:', 'blob:', 'https:', 'https://*.supabase.co'],
-      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
-      scriptSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://elfsightcdn.com', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net'],
-      connectSrc: ["'self'", 'https://accounts.google.com/gsi/', 'https://api.web3forms.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://region1.google-analytics.com', 'https://elfsight.com', 'https://*.elfsight.com', 'https://elfsightcdn.com', 'https://*.elfsightcdn.com', 'https://*.openstreetmap.org', 'https://*.zohopublic.com', 'https://*.supabase.co'],
-      frameSrc: ["'self'", 'https://accounts.google.com/gsi/', 'https://www.google.com', 'https://maps.google.com', 'https://www.openstreetmap.org', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://*.zohopublic.com', 'https://forms.zoho.com'],
-      upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null
-    }
+    directives: cspDirectives
   },
+  crossOriginOpenerPolicy: { policy: 'same-origin' },
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   strictTransportSecurity: false,
   crossOriginEmbedderPolicy: false
-}));
+};
+app.use(helmet(helmetOptions));
 app.use(compression());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
@@ -161,14 +167,7 @@ app.post('/api/csp-report', express.text({ type: ['application/csp-report', 'app
   }
   res.status(204).end();
 });
-const configuredSessionSecret = process.env.SESSION_SECRET || '';
-if (configuredSessionSecret && Buffer.byteLength(configuredSessionSecret) < 32) {
-  throw new Error('SESSION_SECRET must contain at least 32 characters.');
-}
-if (process.env.NODE_ENV === 'production' && !configuredSessionSecret) {
-  throw new Error('SESSION_SECRET must be configured in production.');
-}
-const sessionSecret = configuredSessionSecret || crypto.randomBytes(48).toString('hex');
+const sessionSecret = authConfig.sessionSecret;
 function sessionMiddleware(name, cookiePath, maxAge) {
   return session({
     store: new SqliteSessionStore(),
@@ -177,11 +176,26 @@ function sessionMiddleware(name, cookiePath, maxAge) {
     resave: false,
     saveUninitialized: false,
     rolling: true,
-    cookie: { httpOnly: true, secure: true, sameSite: 'strict', maxAge, path: cookiePath }
+    cookie: {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge,
+      path: cookiePath
+    }
   });
 }
 app.use('/api', sessionMiddleware('ish.public.sid', '/api', 60 * 60 * 1000));
-app.use('/admin-api', sessionMiddleware('ish.admin.sid', '/admin-api', IDLE_TIMEOUT_MS));
+// One admin cookie must cover both the OAuth callback (/admin-api) and dashboard (/admin).
+app.use(['/admin-api', '/admin'], session({
+  store: new SqliteSessionStore(),
+  name: ADMIN_SESSION_COOKIE_NAME,
+  secret: sessionSecret,
+  resave: false,
+  saveUninitialized: false,
+  rolling: true,
+  cookie: adminSessionCookieOptions()
+}));
 
 function publicRecord(row) {
   const payload = JSON.parse(row.payload);
@@ -337,7 +351,7 @@ function createAdminSession(req, email, name, res, next, onSuccess) {
   req.session.regenerate(error => {
     if (error) return next(error);
     const now = Date.now();
-    req.session.user = { email, name, role: 'Super Admin' };
+    req.session.user = { email, name, loginAt: new Date(now).toISOString() };
     req.session.csrfToken = crypto.randomBytes(32).toString('hex');
     req.session.createdAt = now;
     req.session.lastActivityAt = now;
@@ -346,76 +360,27 @@ function createAdminSession(req, email, name, res, next, onSuccess) {
     req.session.save(saveError => {
       if (saveError) return next(saveError);
       onSuccess();
-      res.json({ success: true, redirect: '/admin-api/dashboard.html' });
+      res.json({ success: true, redirect: '/admin/' });
     });
   });
 }
-function consumeLoginNonce(nonceHash) {
-  if (!nonceHash) return false;
-  return db.prepare(`UPDATE google_login_nonces SET consumed_at = ?
-    WHERE nonce_hash = ? AND consumed_at IS NULL AND expires_at > ?`)
-    .run(Date.now(), nonceHash, Date.now()).changes === 1;
-}
-
-app.get('/admin-api/google-config', (req, res, next) => {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) return res.status(503).json({ error: 'Google sign-in is not configured.' });
-  const nonce = crypto.randomBytes(32).toString('base64url');
-  const nonceHash = hashNonce(nonce);
-  const expiresAt = Date.now() + 5 * 60 * 1000;
-  try {
-    db.prepare('INSERT INTO google_login_nonces (nonce_hash, expires_at) VALUES (?, ?)')
-      .run(nonceHash, expiresAt);
-    req.session.googleNonceHash = nonceHash;
-    req.session.googleNonceExpiresAt = expiresAt;
-    req.session.csrfToken ||= crypto.randomBytes(32).toString('hex');
-    req.session.save(error => {
-      if (error) return next(error);
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ clientId, nonce, csrfToken: req.session.csrfToken });
-    });
-  } catch (error) { next(error); }
-});
-
 const googleLoginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
-  handler: (_req, res) => res.status(429).json({ error: 'Too many sign-in attempts. Please wait and try again.' })
+  handler: (_req, res) => res.redirect(302, '/admin-api/login.html?error=server_error')
 });
-app.post('/admin-api/google-login', googleLoginLimiter, csrfProtection, async (req, res, next) => {
-  const expectedNonceHash = req.session?.googleNonceHash;
-  if (!expectedNonceHash || Number(req.session.googleNonceExpiresAt) <= Date.now()) {
-    auditAdminAuth(req, 'unknown', 'Google sign-in rejected: expired or missing nonce');
-    return res.status(401).json({ error: 'Google sign-in expired. Refresh the page and try again.' });
-  }
-  try {
-    const identity = await verifyGoogleCredential(req.body?.credential, expectedNonceHash);
-    if (!consumeLoginNonce(expectedNonceHash)) {
-      auditAdminAuth(req, identity.email, 'Google sign-in rejected: nonce replay');
-      return res.status(401).json({ error: 'Google sign-in expired. Refresh the page and try again.' });
-    }
-    if (!getAdminEmails().includes(identity.email)) {
-      auditAdminAuth(req, identity.email, 'Google sign-in rejected: account not allowlisted');
-      return res.status(403).json({ error: 'This Google account is not authorized for admin access.' });
-    }
-    createAdminSession(req, identity.email, identity.name, res, next,
-      () => auditAdminAuth(req, identity.email, 'Google sign-in succeeded'));
-  } catch (error) {
-    consumeLoginNonce(expectedNonceHash);
-    const networkFailure = ['ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNREFUSED'].includes(error.code) ||
-      Number(error.response?.status) >= 500;
-    auditAdminAuth(req, 'unknown', networkFailure
-      ? 'Google sign-in failed: verifier unavailable'
-      : 'Google sign-in rejected: invalid identity token');
-    if (error.code === 'GOOGLE_NOT_CONFIGURED') {
-      return res.status(503).json({ error: 'Google sign-in is temporarily unavailable.' });
-    }
-    if (networkFailure) return res.status(503).json({ error: 'Could not reach Google to verify sign-in. Please try again.' });
-    return res.status(401).json({ error: 'Google sign-in could not be verified. Please try again.' });
-  }
+const googleOAuth = createGoogleOAuthHandlers({
+  clientId: authConfig.clientId,
+  clientSecret: authConfig.clientSecret,
+  baseUrl: authConfig.baseUrl,
+  adminEmails: authConfig.adminEmails,
+  onUnauthorized: (email, req) => auditAdminAuth(req, email, 'Google sign-in rejected: account not allowlisted'),
+  onAuthorized: (email, req) => auditAdminAuth(req, email, 'Google sign-in succeeded')
 });
+app.get('/admin-api/google/start', googleLoginLimiter, googleOAuth.start);
+app.get('/admin-api/google/callback', googleLoginLimiter, googleOAuth.callback);
 
 const recoveryLoginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -466,31 +431,37 @@ app.delete('/admin-api/redirects', requireAuth, csrfProtection, requireSuperAdmi
     res.json({ success: true });
   } catch (error) { next(error); }
 });
-app.get('/admin-api/dashboard.html', requireAuth, (req, res) => {
-  res.sendFile(path.join(root, 'admin', 'dashboard.html'));
+app.get('/admin-api/login.html', (req, res) => {
+  if (hasValidAdminSession(req)) return res.redirect(302, '/admin/');
+  res.sendFile(path.join(root, 'admin', 'server-login.html'));
 });
-app.get('/admin-api', (_req, res) => res.sendFile(path.join(root, 'admin', 'login.html')));
+app.get('/admin-api/dashboard.html', requireAuth, (_req, res) => {
+  res.sendFile(path.join(root, 'admin', 'server-dashboard.html'));
+});
+app.get('/admin-api', (req, res) => {
+  if (hasValidAdminSession(req)) return res.redirect(302, '/admin/');
+  res.sendFile(path.join(root, 'admin', 'server-login.html'));
+});
+app.get('/admin-api/login-status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  req.session.csrfToken ||= crypto.randomBytes(32).toString('hex');
+  res.json({ authenticated: hasValidAdminSession(req), csrfToken: req.session.csrfToken });
+});
 app.use('/admin-api', (req, res, next) => {
-  if (/^\/(?:login\.html|login\.js|admin\.js|admin\.css)$/.test(req.path)) return next();
+  if (/^\/(?:login\.html|login-status|login\.js|admin\.js|admin\.css)$/.test(req.path)) return next();
   return requireAuth(req, res, () => csrfProtection(req, res, next));
 });
 app.use('/api/admin', (_req, res) => res.status(401).json({ error: 'Please sign in again.', code: 'SESSION_EXPIRED' }));
 app.get('/admin-api/me', (req, res) => res.json({ ...req.user, csrfToken: req.session.csrfToken }));
-app.post('/admin-api/logout', (req, res) => {
-  auditAdminAuth(req, req.user.email, 'Signed out');
-  req.session.destroy(error => {
-    if (error) return res.status(500).json({ error: 'Could not log out. Please try again.' });
-    res.clearCookie('ish.admin.sid', { httpOnly: true, secure: true, sameSite: 'strict', path: '/admin-api' });
-    res.json({ success: true });
-  });
-});
+app.post('/admin-api/logout', createLogoutHandler(req =>
+  auditAdminAuth(req, req.user.email, 'Signed out')));
 app.post('/admin-api/logout-all', requireSuperAdmin, (req, res) => {
   const currentSessionId = req.sessionID;
   audit(req, 'Logged out all devices', 'security');
   db.prepare('DELETE FROM sessions WHERE sid <> ?').run(currentSessionId);
   req.session.destroy(error => {
     if (error) return res.status(500).json({ error: 'Could not log out all devices. Please try again.' });
-    res.clearCookie('ish.admin.sid', { httpOnly: true, secure: true, sameSite: 'strict', path: '/admin-api' });
+    res.clearCookie(ADMIN_SESSION_COOKIE_NAME, clearAdminSessionCookieOptions());
     res.json({ success: true });
   });
 });
@@ -774,10 +745,6 @@ app.delete('/admin-api/media/:id', (req, res) => {
   }
   audit(req, 'Deleted media', 'media', req.params.id);
   res.json({ success: true });
-});
-
-app.get('/admin-api/allowlist', requireSuperAdmin, (_req, res) => {
-  res.json({ emails: getAdminEmails() });
 });
 
 app.get('/api/public/settings', (_req, res) => {
@@ -2114,9 +2081,14 @@ app.get('/404.html', (req, res, next) => {
   });
 });
 
-app.get(['/admin', '/admin/', '/admin/login.html'], (_req, res) => res.redirect(302, '/admin-api/login.html'));
-app.get('/admin/dashboard.html', (_req, res) => res.redirect(302, '/admin-api/dashboard.html'));
-app.use('/admin', (_req, res) => res.redirect(302, '/admin-api/login.html'));
+app.get(['/admin', '/admin/'], requireAuth, (_req, res) => {
+  res.sendFile(path.join(root, 'admin', 'server-dashboard.html'));
+});
+app.get('/admin/login.html', (_req, res) => res.redirect(302, '/admin-api/login.html'));
+app.get('/admin/dashboard.html', requireAuth, (_req, res) => {
+  res.sendFile(path.join(root, 'admin', 'server-dashboard.html'));
+});
+app.use('/admin', requireAuth, (_req, res) => res.status(404).type('text').send('Admin page not found.'));
 app.use('/admin-api', express.static(path.join(root, 'admin'), {
   index: 'login.html',
   maxAge: 0,
@@ -2150,7 +2122,6 @@ cron.schedule('* * * * *', () => {
     WHERE kind='post' AND status='Scheduled' AND deleted_at IS NULL
     AND json_extract(payload, '$.publishAt') <= datetime('now')`).run();
   db.prepare("DELETE FROM content WHERE deleted_at < datetime('now', '-30 days')").run();
-  db.prepare('DELETE FROM google_login_nonces WHERE expires_at <= ? OR consumed_at IS NOT NULL').run(Date.now());
   db.prepare('DELETE FROM admin_recovery_tokens WHERE expires_at <= ? OR used_at IS NOT NULL').run(Date.now());
 });
 cron.schedule('15 4 * * *', () => {

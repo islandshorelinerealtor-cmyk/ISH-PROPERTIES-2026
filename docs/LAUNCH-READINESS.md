@@ -25,14 +25,19 @@ Keep all secrets in the hosting provider's secret manager, never in the browser 
 - `NODE_ENV=production`
 - `PORT` provided by the host
 - `SITE_URL=https://islandshoreline.org`
+- `BASE_URL=https://islandshoreline.org`
+- `ADMIN_EMAILS` as the comma-separated, server-only admin allowlist
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google Cloud **Web application** OAuth client
 - `TRUST_PROXY=true` only behind a trusted reverse proxy
 - `DATA_DIRECTORY` and `UPLOAD_DIRECTORY` as absolute persistent-volume paths
 - A random `SESSION_SECRET` of at least 32 characters
-- First-run `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_NAME`, and a strong `SUPER_ADMIN_PASSWORD`; run `npm run seed` once, force the first password change, then remove the bootstrap password from the deployment environment
+- Admin access is granted only to verified Google emails in `ADMIN_EMAILS`; no admin password is used by this Node OAuth flow
 - SMTP settings only if password reset and server-side enquiry notifications are to be enabled
 - `GTM_ID` only after ownership is verified and consent configuration is reviewed; it is currently blank
 
-Install with `npm ci`, run `npm test`, initialize the first administrator, then start with `npm start`. Do not run `npm run seed` on every deployment; it is intentionally non-destructive but unnecessary after initialization.
+Register `https://islandshoreline.org/admin-api/google/callback` as the production Authorized redirect URI for the Node OAuth client. If the Google consent screen is in Testing mode, add the authorized Gmail account as a test user. The static Cloudflare Worker uses a separate Supabase Auth flow and does not host this Node OAuth callback.
+
+Install with `npm ci`, run `npm test`, and start the Node app with `npm start`. Use `npm run seed` only when initializing the Node database's default content; it is not part of administrator authentication. Do not run it on every deployment.
 
 ## Backups and recovery
 

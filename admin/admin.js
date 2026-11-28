@@ -980,8 +980,7 @@ async function openEnquiries() {
   document.getElementById('enquiry-search').addEventListener('input', event => draw(data.filter(item => `${item.name} ${item.email} ${item.message}`.toLowerCase().includes(event.target.value.toLowerCase()))));
 }
 async function openUsers() {
-  const { emails } = await api('/api/admin/allowlist');
-  view.innerHTML = `<div class="panel"><h2>Authorized Google accounts</h2><p class="muted">Only Google accounts verified by the server and listed here can use the dashboard. To add or remove an account, update <code>ADMIN_EMAILS</code> in the server environment and restart the app. This screen is read-only.</p><ul>${emails.map(email => `<li>${escapeHtml(email)}</li>`).join('') || '<li>No administrator emails are configured.</li>'}</ul></div>`;
+  view.innerHTML = '<div class="panel"><h2>Authorized Google accounts</h2><p class="muted">Only verified Google accounts configured in the server environment can use the dashboard. Update <code>ADMIN_EMAILS</code> on the server and restart the app to change access. The configured addresses are not displayed here.</p></div>';
 }
 async function openAudit() {
   const items = await api('/api/admin/audit');

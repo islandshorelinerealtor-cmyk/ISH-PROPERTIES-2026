@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Admin sign in | ISH Properties</title>
+  <link rel="stylesheet" href="/admin-api/admin.css">
+  <script defer src="/admin-api/login.js"></script>
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand">ISH Properties <span>Island Shoreline</span></div>
+    <h1>Admin sign in</h1>
+    <p>Sign in with an authorized Google account to manage the website.</p>
+    <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    <a id="google-sign-in" class="button button-primary full" href="/admin-api/google/start">Sign in with Google</a>
+    <button id="recovery-toggle" class="button button-link full" type="button">Use a one-time server recovery code</button>
+    <form id="recovery-form" hidden>
+      <label for="recovery-token">One-time recovery code
+        <input id="recovery-token" name="token" type="password" autocomplete="one-time-code" required>
+      </label>
+      <button class="button button-primary full" type="submit">Use recovery code</button>
+    </form>
+  </main>
+</body>
+</html>

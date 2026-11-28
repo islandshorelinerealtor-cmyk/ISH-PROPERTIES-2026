@@ -30,19 +30,48 @@ test('media verifier accepts only image signatures and rejects misleading extens
   assert.equal(extensionMatches('document.pdf', 'application/pdf'), false);
 });
 
-test('admin endpoints use Google login and server-side session and CSRF middleware', () => {
+test('admin endpoints use server-side Google OAuth and protect admin pages and APIs', () => {
+  const serverLogin = fs.readFileSync(path.join(root, 'admin', 'server-login.html'), 'utf8');
+  const serverDashboard = fs.readFileSync(path.join(root, 'admin', 'server-dashboard.html'), 'utf8');
+  const loginScript = fs.readFileSync(path.join(root, 'admin', 'login.js'), 'utf8');
+  const adminScript = fs.readFileSync(path.join(root, 'admin', 'admin.js'), 'utf8');
+  const staticBuild = fs.readFileSync(path.join(root, 'scripts', 'build-static-site.js'), 'utf8');
+  const sessionConfig = fs.readFileSync(path.join(root, 'server', 'session-config.js'), 'utf8');
   assert.match(server, /app\.use\('\/admin-api', \(req, res, next\) =>/);
   assert.match(server, /return requireAuth\(req, res, \(\) => csrfProtection\(req, res, next\)\)/);
+  assert.match(server, /app\.get\('\/admin-api\/login\.html',/);
+  assert.match(server, /app\.get\('\/admin-api\/dashboard\.html', requireAuth/);
+  assert.match(serverLogin, /href="\/admin-api\/google\/start"/);
+  assert.match(serverLogin, /src="\/admin-api\/login\.js"/);
+  assert.doesNotMatch(serverLogin, /supabase-login|ISHSupabase/);
+  assert.match(serverDashboard, /src="\/admin-api\/admin\.js"/);
+  assert.match(serverDashboard, /id="confirm-dialog"/);
+  assert.match(server, /crossOriginOpenerPolicy: \{ policy: 'same-origin' \}/);
+  assert.match(server, /app\.get\('\/admin-api\/google\/start', googleLoginLimiter, googleOAuth\.start\)/);
+  assert.match(server, /app\.get\('\/admin-api\/google\/callback', googleLoginLimiter, googleOAuth\.callback\)/);
+  assert.match(server, /app\.get\(\['\/admin', '\/admin\/'\], requireAuth/);
+  assert.doesNotMatch(server, /accounts\.google\.com|google-config|google-login/);
+  assert.doesNotMatch(serverLogin, /accounts\.google\.com/);
+  assert.doesNotMatch(loginScript, /google\.accounts|One Tap/);
+  assert.match(sessionConfig, /httpOnly: true/);
+  assert.match(sessionConfig, /secure: nodeEnv === 'production'/);
+  assert.match(sessionConfig, /sameSite: 'lax'/);
+  assert.match(sessionConfig, /path: ADMIN_SESSION_COOKIE_PATH/);
+  assert.match(server, /app\.get\('\/admin-api\/login-status', \(req, res\) =>/);
+  for (const errorCode of ['not_authorized', 'cancelled', 'state_mismatch', 'unverified_email', 'server_error']) {
+    assert.match(loginScript, new RegExp(`${errorCode}:`));
+  }
+  assert.match(staticBuild, /'login\.html', 'dashboard\.html'.*'supabase-login\.js', 'supabase-dashboard\.js'/s);
   assert.match(server, /app\.put\('\/admin-api\/redirects', requireAuth, csrfProtection, requireSuperAdmin,/);
   assert.match(server, /app\.delete\('\/admin-api\/redirects', requireAuth, csrfProtection, requireSuperAdmin,/);
   assert.match(server, /app\.use\('\/api\/admin', \(_req, res\) => res\.status\(401\)/);
-  assert.match(server, /app\.post\('\/admin-api\/google-login'/);
-  assert.match(server, /app\.get\('\/admin-api\/dashboard\.html', requireAuth/);
-  assert.match(server, /sessionMiddleware\('ish\.admin\.sid', '\/admin-api', IDLE_TIMEOUT_MS\)/);
-  assert.match(server, /httpOnly: true, secure: true, sameSite: 'strict', maxAge, path: cookiePath/);
-  assert.match(server, /app\.get\('\/admin-api\/allowlist'/);
+  assert.match(server, /app\.post\('\/admin-api\/logout'/);
+  assert.match(server, /name: ADMIN_SESSION_COOKIE_NAME/);
+  assert.doesNotMatch(server, /app\.get\('\/admin-api\/allowlist'/);
+  assert.doesNotMatch(adminScript, /api\(['"`]\/api\/admin\/allowlist/);
+  assert.match(adminScript, /configured addresses are not displayed here/);
   assert.doesNotMatch(server, /app\.post\('\/api\/auth\/login'/);
-  assert.doesNotMatch(fs.readFileSync(path.join(root, 'admin', 'login.html'), 'utf8'), /name="password"/);
+  assert.doesNotMatch(serverLogin, /name="password"/);
 });
 
 test('public listing and article routes filter to published records', () => {
@@ -366,11 +395,17 @@ test('Team pages and copy are removed from the public template', () => {
   }
 });
 
-test('environment example lists public Supabase configuration without secrets', () => {
+test('environment example documents required settings as names without values', () => {
   const example = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
   assert.match(example, /^SUPABASE_URL=$/m);
   assert.match(example, /^SUPABASE_ANON_KEY=$/m);
-  assert.doesNotMatch(example, /^SUPER_ADMIN_(?:NAME|EMAIL|PASSWORD)=/m);
-  assert.doesNotMatch(example, /^GOOGLE_CLIENT_ID=/m);
-  assert.doesNotMatch(example, /^GOOGLE_CLIENT_SECRET=/m);
+  assert.match(example, /^SITE_URL=$/m);
+  assert.match(example, /^BASE_URL=$/m);
+  assert.match(example, /^GOOGLE_CLIENT_ID=$/m);
+  assert.match(example, /^GOOGLE_CLIENT_SECRET=$/m);
+  assert.match(example, /^SESSION_SECRET=$/m);
+  assert.match(example, /^ADMIN_EMAILS=$/m);
+  assert.doesNotMatch(example, /^(?:BASE_URL|GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|SESSION_SECRET|ADMIN_EMAILS)=.+$/m);
+  const ignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  assert.match(ignore, /^\.env$/m);
 });

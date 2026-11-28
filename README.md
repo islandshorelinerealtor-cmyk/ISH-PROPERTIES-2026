@@ -35,9 +35,9 @@ The current Worker config enables the `workers.dev` hostname and does not bind t
 
 Canonical public routes remain `/`, `/about/`, `/contact/`, `/blog/`, `/grid-layout/`, `/list-layout/`, `/map-view/`, the citizenship/residency pages, and `/property/<slug>/`. Draft listings are private; the public pages read only published rows and show an empty or friendly unavailable state when appropriate.
 
-Admin login: `/admin-api/login.html`. The dashboard requires a verified Google account in `public.admin_emails`. It supports listing CRUD, publishing, image management, search/filter/pagination, bulk actions, and JSON/CSV export.
+The Node server's admin login is `/admin/`; it uses Google OAuth 2.0 Authorization Code with PKCE and the `ADMIN_EMAILS` server allowlist. The dashboard supports listing CRUD, publishing, image management, search/filter/pagination, bulk actions, and JSON/CSV export. Configure the Node OAuth client and redirect URI as documented in [docs/SUPABASE-SETUP.md](docs/SUPABASE-SETUP.md).
 
-The admin UI uses Supabase Auth, database, and Storage directly; it can work on the static Worker when Supabase, Google OAuth, and the required RLS policies are configured. The Node/Express API, SQLite sessions/content, server-side uploads, and Node-only CMS/enquiry endpoints are not deployed. The Worker implements selected public listing APIs and serves static snapshots for other content. Web3Forms needs its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`; the static build deliberately does not read `.env`.
+The separate Cloudflare static admin uses Supabase Auth, database, and Storage directly. The Node/Express API, Google OAuth session flow, SQLite sessions/content, server-side uploads, and Node-only CMS/enquiry endpoints do not run on Cloudflare Workers; deploy the Node server to a Node-capable host. The Worker implements selected public listing APIs and serves static snapshots for other content. Web3Forms needs its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`; the static build deliberately does not read `.env`.
 
 ## Checks
 

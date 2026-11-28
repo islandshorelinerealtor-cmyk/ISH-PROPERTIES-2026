@@ -23,11 +23,6 @@ db.exec(`
     data TEXT NOT NULL,
     expires INTEGER NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS google_login_nonces (
-    nonce_hash TEXT PRIMARY KEY,
-    expires_at INTEGER NOT NULL,
-    consumed_at INTEGER
-  );
   CREATE TABLE IF NOT EXISTS admin_recovery_tokens (
     token_hash TEXT PRIMARY KEY,
     email TEXT NOT NULL COLLATE NOCASE,

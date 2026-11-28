@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Admin dashboard | ISH Properties</title>
+  <link rel="stylesheet" href="/admin-api/admin.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="/admin-api/admin.js"></script>
+</head>
+<body class="admin-page">
+  <main id="auth-check" class="login-page">
+    <section class="login-card">
+      <div class="brand">ISH Properties <span>Island Shoreline</span></div>
+      <h1 id="auth-title">Checking your session</h1>
+      <p id="auth-message">The dashboard is available to authorized Google accounts.</p>
+    </section>
+  </main>
+  <div class="admin-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">ISH Properties <span>Island Shoreline</span></div>
+      <nav id="navigation" aria-label="Admin sections">
+        <button data-view="dashboard" class="active" type="button">Overview</button>
+        <button data-view="home" type="button">Home page</button>
+        <button data-view="about" type="button">About page</button>
+        <button data-view="settings" type="button">Site settings</button>
+        <button data-view="listing" type="button">Listings</button>
+        <button data-view="post" type="button">Blog posts</button>
+        <button data-view="country-citizenship" type="button">Citizenship</button>
+        <button data-view="country-residency" type="button">Residency</button>
+        <button data-view="media" type="button">Media library</button>
+        <button data-view="enquiries" type="button">Enquiries</button>
+        <button data-view="reviews" type="button">Google reviews</button>
+        <button data-view="seo" type="button">SEO &amp; redirects</button>
+        <button data-view="users" data-role="Super Admin" type="button">Admin access</button>
+        <button data-view="audit" data-role="Super Admin" type="button">Activity log</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <span id="user-name"></span>
+        <button id="logout-all" class="button button-link full" type="button" hidden>Sign out all devices</button>
+        <button id="logout" class="button button-outline full" type="button">Log out</button>
+      </div>
+    </aside>
+    <main class="main-content">
+      <header class="topbar">
+        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open menu">☰</button>
+        <div><p class="eyebrow">ISH PROPERTIES</p><h1 id="view-title">Overview</h1></div>
+        <a class="button button-outline" href="/" target="_blank" rel="noopener">View website</a>
+      </header>
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      <section id="view" aria-live="polite"></section>
+    </main>
+  </div>
+  <dialog id="confirm-dialog">
+    <div class="dialog-body">
+      <p id="confirm-message"></p>
+      <form method="dialog" class="button-row">
+        <button class="button button-outline" value="cancel">Cancel</button>
+        <button class="button button-primary" value="confirm">Continue</button>
+      </form>
+    </div>
+  </dialog>
+</body>
+</html>

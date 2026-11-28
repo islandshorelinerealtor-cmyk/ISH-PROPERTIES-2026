@@ -94,14 +94,36 @@ The static build is self-contained: it creates a temporary SQLite database and u
 
 The current Worker is named `ish-properties-2026` and uses `workers.dev`; no custom-domain routes are configured. Requests to this Worker canonicalize `www` to the root hostname, but production traffic will not reach it until a custom domain or route is added in Cloudflare. Do not add a Supabase service key to Wrangler variables.
 
-For local testing after `npm ci`:
+The Node server handles admin sign-in with Google's server-side OAuth 2.0 authorization-code flow and PKCE. Configure these names in the local `.env` (do not commit it):
+
+```text
+ADMIN_EMAILS=islandshorelinerealtor@gmail.com
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+SESSION_SECRET=
+BASE_URL=http://localhost:3000
+```
+
+In Google Cloud Console, create a **Web application** OAuth client and add this exact **Authorized redirect URI**:
+
+- `http://localhost:3000/admin-api/google/callback`
+
+When deploying the Node server on the production domain, add the production callback as a second URI:
+
+- `https://islandshoreline.org/admin-api/google/callback`
+
+Use the exact hostname that will serve the Node app if it differs. This redirect flow does not need Authorized JavaScript origins. If the OAuth consent screen is in **Testing** mode, add `islandshorelinerealtor@gmail.com` under **Test users**. Start the server with `npm start` and open `http://localhost:3000/admin/`.
+
+The Cloudflare static dashboard is a separate frontend and uses Supabase Auth with Google as its provider. Its browser config must be supplied in `public/config.js`; the static build intentionally does not read `.env`. The Node server and its Google OAuth session flow do not run on Cloudflare Workers; deploy the Node app to a Node-capable host.
+
+For static Cloudflare testing after `npm ci`:
 
 ```powershell
 npm run build:cloudflare
 npm run dev:cloudflare
 ```
 
-Configure the local Supabase redirect URL and use `http://localhost:3000/admin-api/login.html`. If port 3000 is already in use, use another port and add that exact dashboard URL to Supabase's Redirect URLs and the local origin to Google Cloud.
+Configure the exact dashboard URL in Supabase Auth's Redirect URLs and the local origin in Google Cloud. If port 3000 is already in use, use another port and update the corresponding local URLs.
 
 ## 6. Admin access recovery
 

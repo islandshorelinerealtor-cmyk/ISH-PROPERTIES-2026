@@ -1,28 +1,40 @@
 const crypto = require('node:crypto');
 const db = require('./db');
 const { getAdminEmails } = require('./google-auth');
+const {
+  IDLE_TIMEOUT_MS,
+  ABSOLUTE_TIMEOUT_MS,
+  ADMIN_SESSION_COOKIE_NAME,
+  clearAdminSessionCookieOptions
+} = require('./session-config');
 const siteConfig = require('../data/site-config.json');
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-const ABSOLUTE_TIMEOUT_MS = 8 * 60 * 60 * 1000;
-
 function rejectAuth(req, res, message = 'Please sign in again.') {
-  res.clearCookie('ish.admin.sid', { httpOnly: true, secure: true, sameSite: 'strict', path: '/admin-api' });
-  if (req.path.endsWith('.html')) return res.redirect('/admin-api/login.html?expired=1');
+  res.clearCookie(ADMIN_SESSION_COOKIE_NAME, clearAdminSessionCookieOptions());
+  if (req.path.endsWith('.html') || req.path === '/admin' || req.path === '/admin/') {
+    return res.redirect('/admin-api/login.html?expired=1');
+  }
   return res.status(401).json({ error: message, code: 'SESSION_EXPIRED' });
 }
 
-function requireAuth(req, res, next) {
+function hasValidAdminSession(req, now = Date.now()) {
   const user = req.session?.user;
-  const now = Date.now();
   const email = String(user?.email || '').trim().toLowerCase();
   const expiresAt = Number(req.session?.absoluteExpiresAt);
   const lastActivityAt = Number(req.session?.lastActivityAt);
-  if (!user || !getAdminEmails().includes(email) || !Number.isFinite(expiresAt) ||
-      expiresAt <= now || !Number.isFinite(lastActivityAt) || now - lastActivityAt >= IDLE_TIMEOUT_MS) {
+  return Boolean(user && getAdminEmails().includes(email) && Number.isFinite(expiresAt) &&
+    expiresAt > now && Number.isFinite(lastActivityAt) && now - lastActivityAt < IDLE_TIMEOUT_MS);
+}
+
+function requireAuth(req, res, next) {
+  if (!hasValidAdminSession(req)) {
     if (req.session) req.session.destroy(() => {});
     return rejectAuth(req, res);
   }
+  const user = req.session.user;
+  const email = String(user.email).trim().toLowerCase();
+  const now = Date.now();
+  const expiresAt = Number(req.session.absoluteExpiresAt);
   req.session.lastActivityAt = now;
   req.session.cookie.maxAge = Math.max(1, Math.min(IDLE_TIMEOUT_MS, expiresAt - now));
   req.user = { id: null, email, name: String(user.name || email), role: 'Super Admin' };
@@ -34,9 +46,20 @@ function requireSuperAdmin(req, res, next) {
   next();
 }
 
+function createLogoutHandler(onLogout) {
+  return (req, res) => {
+    onLogout(req);
+    req.session.destroy(error => {
+      if (error) return res.status(500).json({ error: 'Could not log out. Please try again.' });
+      res.clearCookie(ADMIN_SESSION_COOKIE_NAME, clearAdminSessionCookieOptions());
+      res.json({ success: true });
+    });
+  };
+}
+
 function csrfProtection(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-  const expectedOrigin = new URL(process.env.SITE_URL || siteConfig.siteUrl).origin;
+  const expectedOrigin = new URL(process.env.BASE_URL || process.env.SITE_URL || siteConfig.siteUrl).origin;
   const originHeader = req.get('origin') || req.get('referer');
   let actualOrigin = '';
   try { actualOrigin = new URL(originHeader).origin; } catch {}
@@ -62,4 +85,13 @@ function audit(req, action, section, itemId = '') {
       String(req.ip || '').slice(0, 64), String(req.get('user-agent') || '').slice(0, 512));
 }
 
-module.exports = { requireAuth, requireSuperAdmin, csrfProtection, audit, IDLE_TIMEOUT_MS, ABSOLUTE_TIMEOUT_MS };
+module.exports = {
+  requireAuth,
+  requireSuperAdmin,
+  createLogoutHandler,
+  csrfProtection,
+  audit,
+  hasValidAdminSession,
+  IDLE_TIMEOUT_MS,
+  ABSOLUTE_TIMEOUT_MS
+};
