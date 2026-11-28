@@ -37,6 +37,10 @@ test('admin endpoints use server-side Google OAuth and protect admin pages and A
   const adminScript = fs.readFileSync(path.join(root, 'admin', 'admin.js'), 'utf8');
   const staticBuild = fs.readFileSync(path.join(root, 'scripts', 'build-static-site.js'), 'utf8');
   const sessionConfig = fs.readFileSync(path.join(root, 'server', 'session-config.js'), 'utf8');
+  const recoveryScript = fs.readFileSync(path.join(root, 'scripts', 'create-admin-recovery.js'), 'utf8');
+  const recoveryPage = fs.readFileSync(path.join(root, 'admin', 'recover.html'), 'utf8');
+  const recoveryClient = fs.readFileSync(path.join(root, 'admin', 'recover.js'), 'utf8');
+  const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.match(server, /app\.use\('\/admin-api', \(req, res, next\) =>/);
   assert.match(server, /return requireAuth\(req, res, \(\) => csrfProtection\(req, res, next\)\)/);
   assert.match(server, /app\.get\('\/admin-api\/login\.html',/);
@@ -49,6 +53,17 @@ test('admin endpoints use server-side Google OAuth and protect admin pages and A
   assert.match(server, /crossOriginOpenerPolicy: \{ policy: 'same-origin' \}/);
   assert.match(server, /app\.get\('\/admin-api\/google\/start', googleLoginLimiter, googleOAuth\.start\)/);
   assert.match(server, /app\.get\('\/admin-api\/google\/callback', googleLoginLimiter, googleOAuth\.callback\)/);
+  assert.match(server, /app\.post\('\/admin-api\/recover', recoveryLinkLimiter, createRecoveryLinkHandler/);
+  assert.match(server, /adminEmails: authConfig\.adminEmails/);
+  assert.match(server, /app\.get\('\/admin-api\/recover',/);
+  assert.match(recoveryScript, /issueRecoveryLink/);
+  assert.match(recoveryPage, /recover\.js/);
+  assert.match(recoveryClient, /history\.replaceState/);
+  assert.match(recoveryClient, /fetch\('\/admin-api\/recover'/);
+  assert.equal(packageJson.scripts['admin:recover'], 'node scripts/create-admin-recovery.js');
+  assert.doesNotMatch(server, /\/admin-api\/break-glass-login/);
+  assert.doesNotMatch(serverLogin, /recovery-form|recovery-toggle|recovery code/i);
+  assert.doesNotMatch(loginScript, /recovery|break-glass/i);
   assert.match(server, /app\.get\(\['\/admin', '\/admin\/'\], requireAuth/);
   assert.doesNotMatch(server, /accounts\.google\.com|google-config|google-login/);
   assert.doesNotMatch(serverLogin, /accounts\.google\.com/);

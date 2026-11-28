@@ -23,6 +23,17 @@
         return;
       }
 
+      const brochureLink = document.querySelector('[data-property-brochure]');
+      if (brochureLink && item.id && window.BrochuresData) {
+        window.BrochuresData.getListingBrochure(item.id).then(brochure => {
+          if (!brochure) return;
+          brochureLink.href = window.BrochuresData.publicFileUrl('brochures', brochure.file_path, brochure.file_name);
+          brochureLink.hidden = false;
+        }).catch(() => {
+          brochureLink.hidden = true;
+        });
+      }
+
       document.title = `${item.title || 'Property details'} | Island Shoreline Property Ltd`;
       document.getElementById('ish-property-title').textContent = item.title || '';
       document.getElementById('ish-property-price').textContent = formatPrice(item.price);

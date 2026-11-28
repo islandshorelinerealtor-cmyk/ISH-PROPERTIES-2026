@@ -201,6 +201,16 @@
   });
 
   document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.main-footer .footer-bottom .copyright-text').forEach(function (copyright) {
+      if (copyright.parentElement.querySelector('[data-footer-brochures-link]')) return;
+      if (copyright.closest('.main-footer').querySelector('a[href="/brochures/"]')) return;
+      const separator = document.createTextNode(' · ');
+      const link = document.createElement('a');
+      link.href = '/brochures/';
+      link.textContent = 'Brochures';
+      link.dataset.footerBrochuresLink = 'true';
+      copyright.append(separator, link);
+    });
     document.querySelectorAll('.mobile-menu li.dropdown > .dropdown-btn').forEach(function (button) {
       button.setAttribute('role', 'button');
       button.setAttribute('tabindex', '0');

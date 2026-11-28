@@ -24,7 +24,8 @@ const {
   requireAuth, requireSuperAdmin, createLogoutHandler, csrfProtection, audit, hasValidAdminSession
 } = require('./middleware');
 const { detectFile, extensionMatches } = require('./media');
-const { getAdminEmails, createGoogleOAuthHandlers } = require('./google-auth');
+const { createGoogleOAuthHandlers } = require('./google-auth');
+const { createRecoveryLinkHandler } = require('./admin-recovery');
 const {
   IDLE_TIMEOUT_MS,
   ABSOLUTE_TIMEOUT_MS,
@@ -99,7 +100,8 @@ const cspDirectives = {
   imgSrc: ["'self'", 'data:', 'blob:', 'https:', 'https://*.supabase.co'],
   fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
   styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
-  scriptSrc: ["'self'", "'unsafe-inline'", 'https://static.cloudflareinsights.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://elfsightcdn.com', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net'],
+  scriptSrc: ["'self'", "'unsafe-inline'", 'https://static.cloudflareinsights.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://elfsightcdn.com', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com'],
+  workerSrc: ["'self'", 'blob:', 'https://cdnjs.cloudflare.com'],
   connectSrc: ["'self'", 'https://api.web3forms.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://region1.google-analytics.com', 'https://elfsight.com', 'https://*.elfsight.com', 'https://elfsightcdn.com', 'https://*.elfsightcdn.com', 'https://*.openstreetmap.org', 'https://*.zohopublic.com', 'https://*.supabase.co'],
   frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com', 'https://www.openstreetmap.org', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://*.zohopublic.com', 'https://forms.zoho.com'],
   upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null
@@ -382,32 +384,25 @@ const googleOAuth = createGoogleOAuthHandlers({
 app.get('/admin-api/google/start', googleLoginLimiter, googleOAuth.start);
 app.get('/admin-api/google/callback', googleLoginLimiter, googleOAuth.callback);
 
-const recoveryLoginLimiter = rateLimit({
+const recoveryLinkLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
   standardHeaders: true,
   legacyHeaders: false,
-  handler: (_req, res) => res.status(429).json({ error: 'Too many recovery attempts. Please wait and try again.' })
-});
-app.post('/admin-api/break-glass-login', recoveryLoginLimiter, csrfProtection, (req, res, next) => {
-  const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-  if (token.length < 20 || token.length > 128) {
-    auditAdminAuth(req, 'unknown', 'Emergency sign-in rejected: invalid code');
-    return res.status(401).json({ error: 'The recovery code is invalid or expired.' });
+  handler: (req, res) => {
+    auditAdminAuth(req, 'unknown', 'Emergency sign-in rejected: rate limit exceeded');
+    return res.status(429).json({ error: 'Too many recovery attempts. Please wait and try again.' });
   }
-  const tokenHash = hashNonce(token);
-  const recovery = db.prepare('SELECT email FROM admin_recovery_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?')
-    .get(tokenHash, Date.now());
-  const consumed = recovery && db.prepare(`UPDATE admin_recovery_tokens SET used_at = ?
-    WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`)
-    .run(Date.now(), tokenHash, Date.now()).changes === 1;
-  if (!consumed || !getAdminEmails().includes(recovery.email.toLowerCase())) {
-    auditAdminAuth(req, recovery?.email || 'unknown', 'Emergency sign-in rejected: invalid or expired code');
-    return res.status(401).json({ error: 'The recovery code is invalid or expired.' });
-  }
-  createAdminSession(req, recovery.email, recovery.email, res, next,
-    () => auditAdminAuth(req, recovery.email, 'Emergency sign-in succeeded'));
 });
+app.get('/admin-api/recover', (_req, res) => res.sendFile(path.join(root, 'admin', 'recover.html')));
+app.get('/admin-api/recover.js', (_req, res) => res.sendFile(path.join(root, 'admin', 'recover.js')));
+app.post('/admin-api/recover', recoveryLinkLimiter, createRecoveryLinkHandler({
+  db,
+  adminEmails: authConfig.adminEmails,
+  baseUrl: authConfig.baseUrl,
+  createAdminSession,
+  auditAdminAuth
+}));
 
 app.put('/admin-api/redirects', requireAuth, csrfProtection, requireSuperAdmin, (req, res, next) => {
   try {
@@ -444,11 +439,10 @@ app.get('/admin-api', (req, res) => {
 });
 app.get('/admin-api/login-status', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  req.session.csrfToken ||= crypto.randomBytes(32).toString('hex');
-  res.json({ authenticated: hasValidAdminSession(req), csrfToken: req.session.csrfToken });
+  res.json({ authenticated: hasValidAdminSession(req) });
 });
 app.use('/admin-api', (req, res, next) => {
-  if (/^\/(?:login\.html|login-status|login\.js|admin\.js|admin\.css)$/.test(req.path)) return next();
+  if (/^\/(?:login\.html|login-status|login\.js|recover|recover\.js|admin\.js|admin\.css)$/.test(req.path)) return next();
   return requireAuth(req, res, () => csrfProtection(req, res, next));
 });
 app.use('/api/admin', (_req, res) => res.status(401).json({ error: 'Please sign in again.', code: 'SESSION_EXPIRED' }));
@@ -1118,6 +1112,7 @@ function renderPropertyPage(html) {
       <div id="ish-property-content" hidden><div class="row"><article class="col-lg-8">
         <div id="ish-property-gallery" class="ish-property-gallery"></div>
         <header class="ish-property-heading"><h2 id="ish-property-title"></h2><p id="ish-property-price" class="ish-listing-price"></p></header>
+        <p><a class="theme-btn btn-style-one" href="#" data-property-brochure hidden>Download brochure</a></p>
         <ul id="ish-property-facts" class="ish-property-facts"></ul>
         <div id="ish-property-taxonomy" class="ish-property-chips"></div>
         <p id="ish-property-address"></p>
@@ -1583,7 +1578,7 @@ app.get('/sitemap.xml', (_req, res) => {
 });
 app.get('/sitemap-pages.xml', (_req, res) => {
   const entries = [
-    '/', '/about/', '/contact/', '/blog/', '/grid-layout/', '/list-layout/', '/map-view/',
+    '/', '/about/', '/brochures/', '/contact/', '/blog/', '/grid-layout/', '/list-layout/', '/map-view/',
     '/privacy-policy/', '/terms-of-use/'
   ].map(pagePath => ({ path: pagePath }));
   for (const row of db.prepare("SELECT slug, updated_at FROM content WHERE kind='post' AND status='Published' AND deleted_at IS NULL ORDER BY updated_at DESC").all()) {
@@ -1901,7 +1896,7 @@ function setMeta(html, title, description, image, url, options = {}) {
   if (/<html\b[^>]*\blang=/i.test(html)) html = html.replace(/(<html\b[^>]*\blang=")[^"]*(")/i, '$1en-NG$2');
   else html = html.replace(/<html\b([^>]*)>/i, '<html$1 lang="en-NG">');
   html = html.replace(/<head>/i, `<head><base href="/"><link rel="stylesheet" href="/css/site-enhancements.css?v=${siteEnhancementsVersion}"><link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="#d4a10a">`);
-  html = html.replace(/<\/head>/i, `<script>window.ISH_SITE_CONFIG=${publicConfig};</script><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script><script defer src="/config.js"></script><script defer src="/js/supabase-client.js"></script><script defer src="/js/listings-data.js"></script></head>`);
+  html = html.replace(/<\/head>/i, `<script>window.ISH_SITE_CONFIG=${publicConfig};</script><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script><script defer src="/config.js"></script><script defer src="/js/supabase-client.js"></script><script defer src="/js/listings-data.js"></script><script defer src="/js/brochures-data.js"></script></head>`);
   html = html.replace(/<!-- TODO: add company email -->/gi,
     `<div class="list-info"><span>Email: </span><a class="ish-business-email" href="mailto:${escapeXml(siteConfig.business.email)}">${escapeXml(siteConfig.business.email)}</a></div>`);
   html = html.replace(/(<div class="list-info"><span>(?:Phone|Mobile):\s*<\/span>)<a href="tel:[^"]+">[^<]*<\/a>/gi,
@@ -1912,11 +1907,16 @@ function setMeta(html, title, description, image, url, options = {}) {
   html = html.replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '');
   html = html.replace(/<title>[\s\S]*?<\/title>/i,
     `<title>${escapeXml(pageTitle)}</title>${additions}<script type="application/ld+json">${organizationJsonLd}</script>`);
+  if (!/<a\b[^>]*href=["']\/brochures\/["']/i.test(html)) {
+    html = html.replace(/(<p class="copyright-text"[^>]*>[\s\S]*?)(<\/p>)/i,
+      '$1 · <a data-footer-brochures-link href="/brochures/">Brochures</a>$2');
+  }
   return html.replace(/<\/body>/i, '<script defer src="/js/site-nav.js"></script><script defer src="/js/admin-content.js"></script><script defer src="/js/contact-web3forms.js"></script><script defer src="/js/success-story.js"></script><script defer src="/js/public-features.js"></script></body>');
 }
 const publicPageKeys = {
   '/': 'home',
   '/about/': 'about',
+  '/brochures/': 'brochures',
   '/contact/': 'contact',
   '/grid-layout/': 'listings',
   '/list-layout/': 'listings',
@@ -1930,6 +1930,7 @@ const publicPageKeys = {
   '/index-3.html': 'home',
   '/about.html': 'about',
   '/page-about.html': 'about',
+  '/brochures.html': 'brochures',
   '/contact.html': 'contact',
   '/page-contact.html': 'contact',
   '/listings-grid.html': 'listings',
@@ -1948,6 +1949,7 @@ const publicPageKeys = {
 const publicPageFiles = {
   '/': 'index.html',
   '/about/': 'page-about.html',
+  '/brochures/': 'brochures.html',
   '/contact/': 'page-contact.html',
   '/grid-layout/': 'page-projects.html',
   '/list-layout/': 'page-projects.html',
@@ -1961,6 +1963,7 @@ const publicPageFiles = {
   '/index-3.html': 'index.html',
   '/about.html': 'page-about.html',
   '/page-about.html': 'page-about.html',
+  '/brochures.html': 'brochures.html',
   '/contact.html': 'page-contact.html',
   '/page-contact.html': 'page-contact.html',
   '/listings-grid.html': 'page-projects.html',
@@ -1986,6 +1989,7 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
     const baseTitle = {
       home: 'Home',
       about: 'About',
+      brochures: 'Brochures',
       contact: 'Contact',
       listings: req.path === '/grid-layout/' ? 'Grid layout' : req.path === '/list-layout/' ? 'List layout' : req.path === '/map-view/' ? 'Map view' : 'Listings',
       property: 'Property details',
@@ -1999,6 +2003,7 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
     const defaultDescriptions = {
       home: 'Explore Lagos properties, investment opportunities and real estate advisory services with Island Shoreline Property Ltd.',
       about: 'Learn about Island Shoreline Property Ltd, a Lagos real estate brand founded in 2016.',
+      brochures: 'Download our property, estate and programme brochures.',
       contact: 'Contact Island Shoreline Property Ltd for property sales, investment advisory and estate management enquiries.',
       listings: 'Browse available properties in Lagos and Nigeria with Island Shoreline Property Ltd.',
       property: 'View property details, amenities, location and enquiry information from Island Shoreline Property Ltd.',

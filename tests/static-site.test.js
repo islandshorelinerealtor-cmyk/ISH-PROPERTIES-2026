@@ -52,6 +52,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'assets', 'css', 'style.css')), true);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'documents', 'island-shoreline-profile-2024.pdf')), true);
   assert.equal(routes.routes['/about/'], '/page-about.html');
+  assert.equal(routes.routes['/brochures/'], '/brochures.html');
   assert.equal(routes.routes['/contact/'], '/page-contact.html');
   assert.equal(routes.routes['/citizenship/dominica/'], '/routes/citizenship/dominica.html');
   assert.equal(routes.routes['/property.html'], '/property.html');
@@ -61,6 +62,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.match(home, /supabase-js@2\.119\.2/);
   assert.match(config, /YOUR_PROJECT_REF/);
   assert.equal(fs.existsSync(path.join(output, 'property.html')), true);
+  assert.equal(fs.existsSync(path.join(output, 'brochures.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'login.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'supabase-dashboard.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'js', 'leaflet.js')), true);

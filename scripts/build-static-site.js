@@ -18,6 +18,7 @@ const pageFiles = [
   'index-3.html',
   'news-details.html',
   'news-grid.html',
+  'brochures.html',
   'page-404.html',
   'page-about.html',
   'page-contact.html',
@@ -53,6 +54,7 @@ const currentPageAliases = new Map([
   ['/news-grid.html', '/blog/'],
   ['/news-details.html', '/blog/'],
   ['/blog.html', '/blog/'],
+  ['/brochures.html', '/brochures/'],
   ['/page-404.html', '/404.html'],
   ['/privacy-policy.html', '/privacy-policy/'],
   ['/terms-of-use.html', '/terms-of-use/']
@@ -60,6 +62,7 @@ const currentPageAliases = new Map([
 const coreRoutes = [
   ['/', 'index.html'],
   ['/about/', 'page-about.html'],
+  ['/brochures/', 'brochures.html'],
   ['/contact/', 'page-contact.html'],
   ['/grid-layout/', 'routes/grid-layout.html'],
   ['/list-layout/', 'routes/list-layout.html'],
@@ -175,7 +178,7 @@ function copyAdminSite() {
   const adminOutputDirectory = path.join(outputDirectory, 'admin-api');
   fs.rmSync(adminOutputDirectory, { recursive: true, force: true });
   fs.mkdirSync(adminOutputDirectory, { recursive: true });
-  for (const file of ['login.html', 'dashboard.html', 'admin.css', 'supabase-login.js', 'supabase-dashboard.js']) {
+  for (const file of ['login.html', 'dashboard.html', 'admin.css', 'supabase-login.js', 'supabase-dashboard.js', 'brochures-admin.js']) {
     fs.copyFileSync(path.join(adminDirectory, file), path.join(adminOutputDirectory, file));
   }
   fs.copyFileSync(path.join(sourceDirectory, 'config.js'), path.join(outputDirectory, 'config.js'));
@@ -583,12 +586,12 @@ async function buildStaticSite() {
     '/*',
     '  X-Content-Type-Options: nosniff',
     '  Referrer-Policy: strict-origin-when-cross-origin',
-    "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
+    "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
     '',
     '/admin-api/*',
     '  Cache-Control: no-store',
     '  X-Robots-Tag: noindex, nofollow',
-    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co https://accounts.google.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
+    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; connect-src 'self' https://*.supabase.co https://accounts.google.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
     '',
     '/config.js',
     '  Cache-Control: no-store',

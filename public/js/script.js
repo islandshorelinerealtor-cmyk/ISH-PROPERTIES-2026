@@ -126,6 +126,7 @@ var THEMEMASCOT = {};
 
 		$('.mobile-menu .navigation').append(mobileMenuContent);
 		$('.sticky-header .navigation').append(mobileMenuContent);
+		$('.mobile-menu .navigation').append('<li><a href="/brochures/">Brochures</a></li>');
 		$('.mobile-menu .close-btn').on('click', function() {
 			$('body').removeClass('mobile-menu-visible');
 		});

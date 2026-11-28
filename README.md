@@ -39,6 +39,22 @@ The Node server's admin login is `/admin/`; it uses Google OAuth 2.0 Authorizati
 
 The separate Cloudflare static admin uses Supabase Auth, database, and Storage directly. The Node/Express API, Google OAuth session flow, SQLite sessions/content, server-side uploads, and Node-only CMS/enquiry endpoints do not run on Cloudflare Workers; deploy the Node server to a Node-capable host. The Worker implements selected public listing APIs and serves static snapshots for other content. Web3Forms needs its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`; the static build deliberately does not read `.env`.
 
+## Lost access to the admin
+
+For the Node/Express admin, recovery must be run by an operator on the Node server itself, using the same `.env` and `DATA_DIRECTORY` (SQLite database) as the running server:
+
+1. Confirm `ADMIN_EMAILS` still contains the intended administrator and `BASE_URL` is the public origin for this Node admin. Recovery refuses emails outside `ADMIN_EMAILS`; do not change the allowlist to make recovery work.
+2. Open a shell on that server in the deployed application directory and run:
+
+   ```powershell
+   npm run admin:recover -- islandshorelinerealtor@gmail.com
+   ```
+
+3. The command prints one sign-in link. Open it in a trusted browser within 10 minutes. It can be used once; issuing a new link invalidates any earlier unused link. The server stores only a hash and writes an audit event. The link creates the same short-lived admin session as the normal login flow.
+4. Do not copy the link into tickets, chat, logs, or saved notes. If it expires or is consumed, run the command again on the server.
+
+This recovery command applies only to the Node/Express admin and its SQLite database; it cannot recover the separate Cloudflare static admin that uses Supabase Auth. That admin requires restoring its allowlisted Google/Supabase sign-in.
+
 ## Checks
 
 ```powershell

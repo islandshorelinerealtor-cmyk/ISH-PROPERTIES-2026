@@ -17,10 +17,6 @@ function getAdminEmails(value = process.env.ADMIN_EMAILS || '') {
     .filter(email => emailSchema.safeParse(email).success))];
 }
 
-function hashNonce(value) {
-  return crypto.createHash('sha256').update(value).digest('hex');
-}
-
 function timingSafeEqual(left, right) {
   if (typeof left !== 'string' || typeof right !== 'string') return false;
   const leftBuffer = Buffer.from(left);
@@ -174,7 +170,6 @@ function createGoogleOAuthHandlers({
 module.exports = {
   GOOGLE_ATTEMPT_TTL_MS,
   getAdminEmails,
-  hashNonce,
   timingSafeEqual,
   validateGooglePayload,
   createGoogleOAuthHandlers

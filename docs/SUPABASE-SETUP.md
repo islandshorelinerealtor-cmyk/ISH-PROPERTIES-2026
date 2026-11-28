@@ -6,13 +6,13 @@ The production site is a static Cloudflare Worker with a small Worker handler fo
 
 1. Create a Supabase project and enable two-factor authentication on the Supabase owner account.
 2. Record the project's region for the privacy notice. Update `[TO BE CONFIRMED]` in the generated `/privacy-policy/` after confirming the region.
-3. In **Project Settings → API**, copy the **Project URL** and the **anon/public key** (either the legacy anon key or the new publishable key).
+3. In **Project Settings → API**, copy the **Project URL** and the **publishable key** (a legacy anon/public key is also supported).
 4. Edit `public/config.js` and replace only its two placeholder strings:
    - `url`: the Project URL.
    - `anonKey`: the anon/public key.
 5. Never put a `service_role`/secret key, database password, Google client secret, or access token in `config.js`, `.env`, the Worker, or Git.
 
-`public/config.js` is the only project file that contains the public Supabase URL and anon key. The Cloudflare Worker reads that public config asset for its server-side public-read requests. These values are public, not service credentials; RLS must enforce access.
+`public/config.js` is the only project file that contains the public Supabase URL and publishable key. The brochure pages send that key in the `apikey` request header; authenticated admin requests additionally use the current user's Supabase access token. The key is public, not a service credential; RLS must enforce access.
 
 ## 2. Create the database and Storage policies
 
@@ -25,6 +25,36 @@ Verify in **Storage → listing-images → Policies** that:
 - The bucket is public, limited to 5 MB, and allows only `image/jpeg`, `image/png`, and `image/webp`.
 
 The admin dashboard removes stored image objects before deleting a listing row. Deleting a row manually in the SQL editor does not invoke the Storage API and therefore does not remove its image files; use the dashboard delete action or separately remove the listing's objects in Storage.
+
+## Brochures database and Storage
+
+The brochure feature reuses the existing `public.listings`, `public.admin_emails`, `public.is_admin()` and Google OAuth configuration. If these have not already been created, first run [`supabase/listings-schema.sql`](../supabase/listings-schema.sql), then run [`supabase/brochures.sql`](../supabase/brochures.sql) once in **Supabase Dashboard → SQL Editor → New query**. The brochure script creates the table, indexes, update trigger, policies, download counter function, buckets and storage policies. It does not insert brochure rows or sample files.
+
+After running the SQL:
+
+1. Open **Storage → Buckets** and confirm `brochures` is public, accepts only `application/pdf`, and has a 25 MiB limit; confirm `brochure-covers` is public, accepts JPEG/PNG/WebP, and has a 2 MiB limit. Confirm your Supabase plan's maximum file size is at least 25 MiB; bucket settings cannot exceed the plan maximum.
+2. In each bucket's **Policies** screen, verify public object reads and the insert/update/delete policies that require `public.is_admin()`. Do not add any broader write policies.
+3. Keep Google sign-in enabled under **Authentication → Sign In / Providers → Google**. `is_admin()` requires an active Google session, a verified Google email, and an exact lower-case match in `public.admin_emails`.
+4. Open `/admin-api/dashboard.html`, sign in with the allowlisted Google account, and select **Brochures**. Upload PDFs, review the generated cover and metadata, and keep new uploads as drafts until ready to publish.
+
+Brochure PDF and cover object names are random UUIDs. The user-supplied filename is metadata (`file_name`) and is only used for the browser download name. Public database queries return published records only; drafts must be managed through the authenticated admin.
+
+To add an administrator, run in the SQL Editor:
+
+```sql
+insert into public.admin_emails (email)
+values (lower(trim('verified.google@example.com')))
+on conflict (email) do nothing;
+```
+
+To remove one:
+
+```sql
+delete from public.admin_emails
+where email = lower(trim('verified.google@example.com'));
+```
+
+Only add an address after that account has successfully completed Google sign-in with a verified email. Manage the allowlist from the Supabase SQL Editor; there is no website UI for changing administrator access.
 
 ## 3. Add the first administrator
 
@@ -127,8 +157,10 @@ Configure the exact dashboard URL in Supabase Auth's Redirect URLs and the local
 
 ## 6. Admin access recovery
 
+- **Lost access to the Node admin:** run `npm run admin:recover -- islandshorelinerealtor@gmail.com` from the application directory on the Node server, with the server's normal `.env` and `DATA_DIRECTORY`. The command issues a one-use sign-in link that expires in 10 minutes, only for an email already in `ADMIN_EMAILS`; see [README.md](../README.md#lost-access-to-the-admin) for the exact steps.
+- **Lost access to the separate Cloudflare static admin:** the Node recovery link does not apply. Restore access to its allowlisted Google/Supabase account.
 - **Lost Google account:** use the Supabase owner account with 2FA to add a new, verified Google email to `admin_emails`; sign in with that Google account, verify access, then remove the old address.
-- **Google sign-in provider outage:** there is deliberately no password or permanent bypass in the website. SQL Editor changes alone cannot make Google available. Restore the Google provider or wait for it to recover; the Supabase owner account and SQL Editor are the administrative recovery channel.
+- **Supabase Google sign-in provider outage:** there is deliberately no password or permanent bypass in the static website. SQL Editor changes alone cannot make Google available. Restore the Google provider or wait for it to recover; the Supabase owner account and SQL Editor are the administrative recovery channel.
 - **Lost Supabase owner access:** follow Supabase's account recovery process. There is no embedded backdoor.
 
 ## 7. Backups and restore

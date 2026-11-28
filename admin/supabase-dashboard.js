@@ -218,6 +218,7 @@
     viewTitle.textContent = 'Overview';
     $('#navigation [data-view="dashboard"]').classList.add('active');
     $('#navigation [data-view="listings"]').classList.remove('active');
+    $('#navigation [data-view="brochures"]').classList.remove('active');
     view.innerHTML = '<div class="cards"><article class="stat-card"><span>All listings</span><strong id="stat-all">—</strong></article><article class="stat-card"><span>Published</span><strong id="stat-published">—</strong></article><article class="stat-card"><span>Drafts</span><strong id="stat-draft">—</strong></article></div><section class="panel"><h2>Property listings</h2><p class="muted">Manage published listings, drafts, images, and exports from one place.</p><button class="button button-primary" type="button" data-action="open-listings">Manage listings</button></section>';
     try {
       const [all, published, drafts] = await Promise.all([
@@ -287,6 +288,7 @@
     viewTitle.textContent = 'Listings';
     $('#navigation [data-view="dashboard"]').classList.remove('active');
     $('#navigation [data-view="listings"]').classList.add('active');
+    $('#navigation [data-view="brochures"]').classList.remove('active');
     selectedIds = new Set();
     view.innerHTML = `<section class="panel">
       <div class="panel-header"><div><h2>Property listings</h2><p class="muted">Public pages show only published listings.</p></div><button class="button button-primary" type="button" data-action="new">Add listing</button></div>
@@ -728,6 +730,7 @@
     const button = event.target.closest('[data-view]');
     if (!button) return;
     if (button.dataset.view === 'listings') renderListingsView();
+    else if (button.dataset.view === 'brochures') window.BrochuresAdmin?.open();
     else showDashboard();
   });
   view.addEventListener('click', async event => {
