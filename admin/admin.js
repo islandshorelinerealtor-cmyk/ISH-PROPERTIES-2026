@@ -696,7 +696,7 @@ function showPreview(data) {
   const titleText = escapeHtml(data.title || data.hero?.title || data.hero?.fixedLine || 'Page preview');
   const content = data.body || data.description || data.excerpt || data.hero?.subtext || '';
   const safeContent = escapeHtml(content).replace(/\n/g, '<br>');
-  const url = URL.createObjectURL(new Blob([`<!doctype html><meta charset="utf-8"><title>${titleText}</title><style>body{font:18px Arial;max-width:760px;margin:60px auto;padding:24px;color:#222}h1{color:#97751f}</style><h1>${titleText}</h1><p>${safeContent}</p>`], { type: 'text/html' }));
+  const url = URL.createObjectURL(new Blob([`<!doctype html><meta charset="utf-8"><title>${titleText}</title><link rel="stylesheet" href="${location.origin}/admin-api/admin.css"><body class="admin-preview"><main><h1>${titleText}</h1><p>${safeContent}</p></main></body>`], { type: 'text/html' }));
   window.open(url, '_blank', 'noopener');
 }
 async function openSection(name) {
@@ -1057,7 +1057,6 @@ async function navigate(name) {
   } catch (error) { notify(error.message, 'error'); }
 }
 nav.querySelectorAll('button[data-view]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.view)));
-document.getElementById('menu-toggle').addEventListener('click', () => document.querySelector('.sidebar').classList.toggle('open'));
 document.getElementById('logout').addEventListener('click', async () => {
   try { await api('/api/admin/logout', { method: 'POST', body: '{}' }); } finally {
     location.href = '/admin-api/login.html';

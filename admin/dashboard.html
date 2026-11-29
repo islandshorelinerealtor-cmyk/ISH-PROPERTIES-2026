@@ -13,6 +13,7 @@
   <script defer src="/assets/js/leaflet.js"></script>
   <script defer src="/admin-api/supabase-dashboard.js"></script>
   <script defer src="/admin-api/brochures-admin.js"></script>
+  <script defer src="/admin-api/admin-ui.js"></script>
 </head>
 <body class="admin-page">
   <main id="auth-check" class="login-page">
@@ -24,22 +25,33 @@
     </section>
   </main>
   <div id="admin-shell" class="admin-shell" hidden>
-    <aside class="sidebar">
+    <aside class="sidebar" id="admin-sidebar">
       <div class="brand">ISH Properties <span>Island Shoreline</span></div>
       <nav id="navigation" aria-label="Admin sections">
-        <button data-view="dashboard" class="active" type="button">Overview</button>
-        <button data-view="listings" type="button">Listings</button>
-        <button data-view="brochures" type="button">Brochures</button>
+        <div class="nav-group">
+          <p class="nav-group-label">Workspace</p>
+          <button data-view="dashboard" class="active" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13h7V4H4v9Zm0 7h7v-4H4v4Zm11 0h5V11h-5v9Zm0-16v3h5V4h-5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Overview</button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Property</p>
+          <button data-view="listings" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M5 20V9l7-5 7 5v11M9 20v-6h6v6M8 10h.01M16 10h.01" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>Listings</button>
+          <button data-view="brochures" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Brochures</button>
+        </div>
       </nav>
       <div class="sidebar-bottom">
         <span id="user-name"></span>
         <button id="logout" class="button button-outline full" type="button">Log out</button>
       </div>
     </aside>
+    <button class="sidebar-backdrop" type="button" aria-label="Close admin menu" hidden></button>
     <main class="main-content">
       <header class="topbar">
-        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open menu">☰</button>
-        <div><p class="eyebrow">ISH PROPERTIES</p><h1 id="view-title">Overview</h1></div>
+        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="admin-sidebar">☰</button>
+        <div class="topbar-copy">
+          <nav class="breadcrumbs" aria-label="Breadcrumb"><span>Admin</span><span aria-hidden="true">/</span><span id="breadcrumb-current">Overview</span></nav>
+          <h1 id="view-title">Overview</h1>
+          <p id="page-description" class="topbar-description">Manage your website content and settings.</p>
+        </div>
         <a class="button button-outline" href="/" target="_blank" rel="noopener">View website</a>
       </header>
       <div id="notice" class="notice" role="status" aria-live="polite"></div>

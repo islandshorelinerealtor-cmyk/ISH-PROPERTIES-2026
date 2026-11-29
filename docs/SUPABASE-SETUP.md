@@ -33,9 +33,14 @@ The brochure feature reuses the existing `public.listings`, `public.admin_emails
 After running the SQL:
 
 1. Open **Storage → Buckets** and confirm `brochures` is public, accepts only `application/pdf`, and has a 25 MiB limit; confirm `brochure-covers` is public, accepts JPEG/PNG/WebP, and has a 2 MiB limit. Confirm your Supabase plan's maximum file size is at least 25 MiB; bucket settings cannot exceed the plan maximum.
-2. In each bucket's **Policies** screen, verify public object reads and the insert/update/delete policies that require `public.is_admin()`. Do not add any broader write policies.
-3. Keep Google sign-in enabled under **Authentication → Sign In / Providers → Google**. `is_admin()` requires an active Google session, a verified Google email, and an exact lower-case match in `public.admin_emails`.
-4. Open `/admin-api/dashboard.html`, sign in with the allowlisted Google account, and select **Brochures**. Upload PDFs, review the generated cover and metadata, and keep new uploads as drafts until ready to publish.
+2. Deploy the secure Supabase Edge Function from the repository root with the Supabase CLI and your project reference: `supabase functions deploy brochure-upload --project-ref YOUR_PROJECT_REF`. The function uses Supabase's protected `SUPABASE_SERVICE_ROLE_KEY` only on the server for CSRF signing and Storage writes; never copy it to `public/config.js`.
+3. In each bucket's **Policies** screen, verify public object reads and admin-only changes. PDF inserts are intentionally allowed only through the authenticated Edge Function; cover image uploads and stored-file removals require `public.is_admin()`. Do not add broader write policies.
+4. Keep Google sign-in enabled under **Authentication → Sign In / Providers → Google**. `is_admin()` requires an active Google session, a verified Google email, and an exact lower-case match in `public.admin_emails`.
+5. Open `/admin-api/dashboard.html`, sign in with the allowlisted Google account, and select **Brochures**. Upload PDFs, review the generated cover and metadata, and keep new uploads as drafts until ready to publish.
+
+The browser uses the same Supabase project and Storage buckets as Listings; brochure PDFs are not copied into the Cloudflare static asset bundle. The default 25 MB file limit is defined in `supabase/functions/_shared/brochure-limits.mjs`, is checked again by the Edge Function, and is also enforced by the bucket. Cloudflare's static asset limit is 25 MiB per file, but does not apply to files stored in Supabase Storage. Supabase documents a 50 MB global maximum on Free projects (and higher limits on paid plans); the repository cannot reveal this project's actual subscription or configured global limit, so verify that in **Project → Storage → Settings** before publishing.
+
+The Edge Function validates the PDF signature and parses the document before writing it to Storage, binds each upload to an authorized Supabase session and same-origin CSRF token, and enforces a 20-upload-per-15-minute per-admin rate limit. Database triggers record upload, edit, publish/unpublish, replacement, and delete events in `public.brochure_activity_log`.
 
 Brochure PDF and cover object names are random UUIDs. The user-supplied filename is metadata (`file_name`) and is only used for the browser download name. Public database queries return published records only; drafts must be managed through the authenticated admin.
 

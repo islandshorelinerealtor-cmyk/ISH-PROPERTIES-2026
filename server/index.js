@@ -25,6 +25,7 @@ const {
 } = require('./middleware');
 const { detectFile, extensionMatches } = require('./media');
 const { createGoogleOAuthHandlers } = require('./google-auth');
+const { redirectLoopbackToLocalhost } = require('./canonical-host');
 const { createRecoveryLinkHandler } = require('./admin-recovery');
 const {
   IDLE_TIMEOUT_MS,
@@ -38,6 +39,7 @@ const siteConfig = require('../data/site-config.json');
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
+app.use(redirectLoopbackToLocalhost);
 const root = path.resolve(__dirname, '..');
 const siteDirectory = path.join(root, 'public');
 const siteEnhancementsVersion = crypto.createHash('sha256')

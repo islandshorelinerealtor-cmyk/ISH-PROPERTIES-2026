@@ -65,6 +65,14 @@ test('public listing queries enforce published status and use count/range with f
   assert.ok(calls.some(call => call[0] === 'order' && call[1] === 'price' && call[2].ascending === false));
 });
 
+test('admin can choose whether a listing is published when saving it', () => {
+  const dashboard = fs.readFileSync(path.join(root, 'admin', 'supabase-dashboard.js'), 'utf8');
+
+  assert.match(dashboard, /<select name="status">[\s\S]*?value="draft"[\s\S]*?value="published"/);
+  assert.match(dashboard, /status: String\(values\.get\('status'\) \|\| 'draft'\)/);
+  assert.match(dashboard, /record\.status === 'published'[\s\S]*?Listing published successfully/);
+});
+
 test('property metadata safely escapes listing content and emits canonical share data', async () => {
   const { __test__: workerTest } = await import('../worker/index.mjs');
   const html = workerTest.propertyMetadata('<html><head><title>Template</title></head></html>', {

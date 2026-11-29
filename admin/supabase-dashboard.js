@@ -291,7 +291,7 @@
     $('#navigation [data-view="brochures"]').classList.remove('active');
     selectedIds = new Set();
     view.innerHTML = `<section class="panel">
-      <div class="panel-header"><div><h2>Property listings</h2><p class="muted">Public pages show only published listings.</p></div><button class="button button-primary" type="button" data-action="new">Add listing</button></div>
+      <div class="panel-header"><div><h2>Property listings</h2><p class="muted">Public pages show only published listings. Use Publish on a draft, or choose Published when adding or editing a listing.</p></div><button class="button button-primary" type="button" data-action="new">Add listing</button></div>
       <div class="button-row"><button class="button button-outline" type="button" data-action="export-json">Export listings (JSON)</button><button class="button button-outline" type="button" data-action="export-csv">Export listings (CSV)</button><label class="button button-outline" for="import-listings-file">Import listings (JSON)</label><input id="import-listings-file" type="file" accept="application/json,.json" hidden></div>
       <div class="toolbar listing-toolbar"><input id="listing-search" type="search" placeholder="Search by title" aria-label="Search listings" value="${escapeHtml(currentSearch)}"><label>Status<select id="listing-status"><option value="all">All listings</option><option value="published">Published</option><option value="draft">Drafts</option></select></label><div class="button-row"><button class="button button-outline" type="button" data-action="bulk-publish">Publish selected</button><button class="button button-outline" type="button" data-action="bulk-draft">Unpublish selected</button><button class="button button-danger" type="button" data-action="bulk-delete">Delete selected</button></div></div>
       <div class="table-wrap"><table class="listing-admin-table"><thead><tr><th><input type="checkbox" aria-label="Select all visible listings" data-select-all></th><th>Property</th><th>Price</th><th>Type</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead><tbody id="listing-table-body"></tbody></table></div>
@@ -353,10 +353,11 @@
     const imageItems = (record?.images || []).map(url => ({ url: String(url) }));
     viewTitle.textContent = record ? 'Edit listing' : 'Add listing';
     view.innerHTML = `<form id="listing-editor-form" class="listing-editor">
-      <section class="panel"><div class="panel-header"><div><h2>${record ? 'Edit property listing' : 'Create property listing'}</h2><p class="muted">New listings are saved as drafts until published.</p></div><span class="badge">${escapeHtml(record?.status || 'draft')}</span></div>
+      <section class="panel"><div class="panel-header"><div><h2>${record ? 'Edit property listing' : 'Create property listing'}</h2><p class="muted">Choose Published to show this listing on public pages. Drafts stay hidden.</p></div><span class="badge">${escapeHtml(record?.status || 'draft')}</span></div>
       <div class="form-grid">
         ${inputField('Title', 'title', record?.title || '', { attrs: 'required maxlength="200" autocomplete="off"' })}
         ${inputField('Unique URL slug', 'slug-preview', record?.slug || '', { attrs: 'readonly' })}
+        <div class="field"><label>Publication status<select name="status"><option value="draft"${(record?.status || 'draft') === 'draft' ? ' selected' : ''}>Draft (hidden)</option><option value="published"${record?.status === 'published' ? ' selected' : ''}>Published (public)</option></select></label></div>
         ${inputField('Short excerpt', 'excerpt', record?.excerpt || '', { textarea: true, attrs: 'maxlength="500"' })}
         ${inputField('Description', 'description', record?.description || '', { textarea: true, wide: true, attrs: 'maxlength="20000"' })}
         ${inputField('Price (leave blank for Call for price)', 'price', record?.price ?? '', { type: 'number', attrs: 'min="0" step="0.01"' })}
@@ -377,7 +378,7 @@
         <div class="field wide"><label>Pick a location on the map<div id="listing-location-map" class="listing-location-map"></div><small>Click the map to set the latitude and longitude.</small></label></div>
         <div class="field wide"><fieldset><legend>Property images</legend><div class="listing-image-drop"><p>Choose JPEG, PNG or WebP images. Each file must be 5 MB or less; images are resized in your browser before upload.</p><input id="listing-image-files" type="file" accept="image/jpeg,image/png,image/webp" multiple></div><div id="listing-image-grid" class="listing-image-grid"></div></fieldset></div>
       </div>
-      <div class="button-row"><button class="button button-outline" type="button" data-action="back-listings">Cancel</button><button id="listing-save" class="button button-primary" type="submit">Save draft</button></div>
+      <div class="button-row"><button class="button button-outline" type="button" data-action="back-listings">Cancel</button><button id="listing-save" class="button button-primary" type="submit">Save listing</button></div>
       </section>
     </form>`;
     const form = $('#listing-editor-form');
@@ -541,8 +542,9 @@
         address: String(values.get('address') || '').trim(),
         lat: numericField(values, 'lat'),
         lng: numericField(values, 'lng'),
-        status: original?.status || 'draft'
+        status: String(values.get('status') || 'draft')
       };
+      if (!['draft', 'published'].includes(record.status)) throw new Error('Choose Draft or Published status.');
       if ((record.lat == null) !== (record.lng == null)) throw new Error('Enter both latitude and longitude, or leave both blank.');
       if (record.lat != null && (record.lat < -90 || record.lat > 90)) throw new Error('Latitude must be between -90 and 90.');
       if (record.lng != null && (record.lng < -180 || record.lng > 180)) throw new Error('Longitude must be between -180 and 180.');
@@ -561,7 +563,9 @@
       editorMap?.remove();
       editorMap = null;
       imageItems.forEach(item => { if (item.preview) URL.revokeObjectURL(item.preview); });
-      showNotice('Listing saved successfully.');
+      showNotice(record.status === 'published'
+        ? 'Listing published successfully.'
+        : 'Listing saved as a draft. It will appear on public pages after you publish it.');
       currentPage = 1;
       renderListingsView();
     } catch (error) {
@@ -775,7 +779,6 @@
     }
   });
   $('#logout').addEventListener('click', () => logout());
-  $('#menu-toggle').addEventListener('click', () => $('.sidebar').classList.toggle('open'));
   window.addEventListener('pagehide', clearIdleTimer);
 
   clientForSafeAuthListener();

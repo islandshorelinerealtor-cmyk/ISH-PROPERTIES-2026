@@ -1,5 +1,5 @@
 const SITE_URL = 'https://islandshoreline.org';
-const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
+const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
 const LISTING_COLUMNS = [
   'id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths',
   'half_baths', 'area', 'lot_size', 'floors', 'type', 'category', 'labels',
@@ -87,7 +87,7 @@ async function getPublishedListings(config, columns = LISTING_COLUMNS) {
 }
 
 async function getSnapshot(request, env) {
-  const response = await env.ASSETS.fetch(new Request(new URL('/__static_api.json', request.url)));
+  const response = await env.ASSETS.fetch(new Request(new URL('/ish-static-api.json', request.url)));
   if (!response.ok) throw new Error('The static content snapshot is unavailable.');
   return response.json();
 }
@@ -234,10 +234,13 @@ async function servePropertySitemap(request, env) {
 }
 
 async function serveStatic(request, env, pathname) {
+  if (pathname === '/admin' || pathname === '/admin/') {
+    return Response.redirect(new URL('/admin-api/dashboard.html', request.url), 302);
+  }
   if (pathname === '/admin-api' || pathname === '/admin-api/') {
     return Response.redirect(new URL('/admin-api/login.html', request.url), 302);
   }
-  const manifestResponse = await env.ASSETS.fetch(new Request(new URL('/__static_routes.json', request.url)));
+  const manifestResponse = await env.ASSETS.fetch(new Request(new URL('/ish-static-routes.json', request.url)));
   if (manifestResponse.ok) {
     const manifest = await manifestResponse.json();
     const target = manifest.routes?.[pathname];

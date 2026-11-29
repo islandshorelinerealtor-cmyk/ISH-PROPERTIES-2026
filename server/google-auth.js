@@ -64,17 +64,36 @@ function destroySession(req) {
   });
 }
 
+function getGoogleRedirectUri(baseUrl) {
+  let base;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    throw new Error('BASE_URL must be an origin.');
+  }
+  if (base.origin !== baseUrl || base.pathname !== '/' || base.search || base.hash) {
+    throw new Error('BASE_URL must be an origin.');
+  }
+  const redirectUri = new URL('/admin-api/google/callback', base).toString();
+  if (new URL(redirectUri).origin !== base.origin) {
+    throw new Error('Google redirect URI host must match BASE_URL.');
+  }
+  return redirectUri;
+}
+
 function createGoogleOAuthHandlers({
   clientId,
   clientSecret,
   baseUrl,
   adminEmails = getAdminEmails(),
-  oauthClient = new OAuth2Client(clientId, clientSecret, `${baseUrl}/admin-api/google/callback`),
+  oauthClient,
   onUnauthorized = () => {},
   onAuthorized = () => {},
+  onStateFailure = reason => console.warn(`Google OAuth state validation failed: ${reason}`),
   now = Date.now
 }) {
-  const redirectUri = `${baseUrl}/admin-api/google/callback`;
+  const redirectUri = getGoogleRedirectUri(baseUrl);
+  oauthClient = oauthClient || new OAuth2Client(clientId, clientSecret, redirectUri);
   const loginUrl = '/admin-api/login.html';
 
   function redirectError(res, error) {
@@ -120,8 +139,12 @@ function createGoogleOAuthHandlers({
       }
       return redirectError(res, 'cancelled');
     }
-    if (!attempt || !Number.isFinite(attempt.expiresAt) || attempt.expiresAt <= now() ||
-        !timingSafeEqual(attempt.state, req.query?.state)) {
+    let stateFailure;
+    if (!req.session || !attempt) stateFailure = 'no session';
+    else if (!Number.isFinite(attempt.expiresAt) || attempt.expiresAt <= now()) stateFailure = 'state expired';
+    else if (!timingSafeEqual(attempt.state, req.query?.state)) stateFailure = 'state differs';
+    if (stateFailure) {
+      onStateFailure(stateFailure);
       return redirectError(res, 'state_mismatch');
     }
 

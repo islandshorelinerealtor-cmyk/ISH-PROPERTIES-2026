@@ -28,8 +28,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const home = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
   const about = fs.readFileSync(path.join(output, 'page-about.html'), 'utf8');
   const contact = fs.readFileSync(path.join(output, 'page-contact.html'), 'utf8');
-  const routes = JSON.parse(fs.readFileSync(path.join(output, '__static_routes.json'), 'utf8'));
-  const api = JSON.parse(fs.readFileSync(path.join(output, '__static_api.json'), 'utf8'));
+  const routes = JSON.parse(fs.readFileSync(path.join(output, 'ish-static-routes.json'), 'utf8'));
+  const api = JSON.parse(fs.readFileSync(path.join(output, 'ish-static-api.json'), 'utf8'));
   const config = fs.readFileSync(path.join(output, 'config.js'), 'utf8');
   const robots = fs.readFileSync(path.join(output, 'robots.txt'), 'utf8');
   const version = fs.readFileSync(path.join(output, 'version.txt'), 'utf8').trim();
@@ -65,6 +65,13 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'brochures.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'login.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'supabase-dashboard.js')), true);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.min.mjs')), true);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.worker.min.mjs')), true);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'brochure-limits.mjs')), true);
+  assert.equal(api['/api/public/brochures'], undefined);
+  const worker = fs.readFileSync(path.join(root, 'worker', 'index.mjs'), 'utf8');
+  assert.match(worker, /\/ish-static-api\.json/);
+  assert.match(worker, /\/ish-static-routes\.json/);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'js', 'leaflet.js')), true);
   assert.match(robots, /Disallow: \/admin-api\//);
   assert.equal(version, buildCommit);
@@ -95,6 +102,8 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.match(headers, /X-Content-Type-Options: nosniff/);
   assert.match(headers, /\/admin-api\/\*[\s\S]*?Cache-Control: no-store/);
   assert.match(headers, /script-src 'self' https:\/\/cdn\.jsdelivr\.net/);
+  assert.match(headers, /\/admin-api\/\*[\s\S]*?worker-src 'self' blob:/);
+  assert.doesNotMatch(headers, /worker-src 'self' blob: https:\/\/cdnjs\.cloudflare\.com/);
   assert.match(headers, /connect-src[^\n]*https:\/\/\*\.supabase\.co/);
   assert.match(redirects, /\/about\/ \/page-about\.html 301/);
 });

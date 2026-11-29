@@ -16,6 +16,12 @@
     return config;
   }
 
+  function isUnconfigured() {
+    const config = window.ISH_SUPABASE_CONFIG;
+    return !config || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url || '') ||
+      !config.anonKey || config.anonKey.startsWith('YOUR_');
+  }
+
   function encodeStoragePath(value) {
     return String(value || '').split('/').map(encodeURIComponent).join('/');
   }
@@ -28,6 +34,7 @@
   }
 
   async function getPublishedBrochures() {
+    if (isUnconfigured()) return [];
     const config = getConfig();
     const brochures = [];
     for (let offset = 0; ; offset += 1000) {

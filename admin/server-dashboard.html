@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script defer src="/admin-api/admin.js"></script>
+  <script defer src="/admin-api/admin-ui.js"></script>
 </head>
 <body class="admin-page">
   <main id="auth-check" class="login-page">
@@ -19,23 +20,41 @@
     </section>
   </main>
   <div class="admin-shell" hidden>
-    <aside class="sidebar">
+    <aside class="sidebar" id="admin-sidebar">
       <div class="brand">ISH Properties <span>Island Shoreline</span></div>
       <nav id="navigation" aria-label="Admin sections">
-        <button data-view="dashboard" class="active" type="button">Overview</button>
-        <button data-view="home" type="button">Home page</button>
-        <button data-view="about" type="button">About page</button>
-        <button data-view="settings" type="button">Site settings</button>
-        <button data-view="listing" type="button">Listings</button>
-        <button data-view="post" type="button">Blog posts</button>
-        <button data-view="country-citizenship" type="button">Citizenship</button>
-        <button data-view="country-residency" type="button">Residency</button>
-        <button data-view="media" type="button">Media library</button>
-        <button data-view="enquiries" type="button">Enquiries</button>
-        <button data-view="reviews" type="button">Google reviews</button>
-        <button data-view="seo" type="button">SEO &amp; redirects</button>
-        <button data-view="users" data-role="Super Admin" type="button">Admin access</button>
-        <button data-view="audit" data-role="Super Admin" type="button">Activity log</button>
+        <div class="nav-group">
+          <p class="nav-group-label">Workspace</p>
+          <button data-view="dashboard" class="active" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13h7V4H4v9Zm0 7h7v-4H4v4Zm11 0h5V11h-5v9Zm0-16v3h5V4h-5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Overview</button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Content</p>
+          <button data-view="home" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3V10Z M9 20v-6h6v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Home page</button>
+          <button data-view="about" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14v16H5z M8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>About page</button>
+          <button data-view="post" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14v16H5z M8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Blog posts</button>
+          <button data-view="country-citizenship" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>Citizenship</button>
+          <button data-view="country-residency" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20V8l8-5 8 5v12H4Z M9 20v-6h6v6M8 9h.01M12 9h.01M16 9h.01" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>Residency</button>
+          <button data-view="media" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="8.5" cy="9" r="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m21 15-5-5L5 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Media library</button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Property</p>
+          <button data-view="listing" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M5 20V9l7-5 7 5v11M9 20v-6h6v6M8 10h.01M16 10h.01" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>Listings</button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Engagement</p>
+          <button data-view="enquiries" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v12H8l-4 3V5Z M8 9h8M8 13h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>Enquiries</button>
+          <button data-view="reviews" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>Google reviews</button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Settings</p>
+          <button data-view="settings" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z M19.4 15a7.7 7.7 0 0 0 .1-2l1.5-1.2-1.5-2.6-1.9.5a7.6 7.6 0 0 0-1.7-1L15.6 6h-3.1l-.4 1.9a7.6 7.6 0 0 0-1.8 1l-1.8-.5L7 11l1.5 1.3a7.7 7.7 0 0 0 0 2L7 15.6l1.5 2.6 1.8-.5a7.6 7.6 0 0 0 1.8 1l.4 1.9h3.1l.3-1.9a7.6 7.6 0 0 0 1.7-1l1.9.5 1.5-2.6L19.4 15Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>Site settings</button>
+          <button data-view="seo" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 7H5a3 3 0 0 0 0 6h4M16 17h3a3 3 0 0 0 0-6h-4M8 12h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>SEO &amp; redirects</button>
+        </div>
+        <div class="nav-group">
+          <p class="nav-group-label">Admin</p>
+          <button data-view="users" data-role="Super Admin" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M16 8h5M18.5 5.5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Admin access</button>
+          <button data-view="audit" data-role="Super Admin" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v15H4zM8 9h8M8 13h8M8 17h5M7 2v3M17 2v3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Activity log</button>
+        </div>
       </nav>
       <div class="sidebar-bottom">
         <span id="user-name"></span>
@@ -43,10 +62,15 @@
         <button id="logout" class="button button-outline full" type="button">Log out</button>
       </div>
     </aside>
+    <button class="sidebar-backdrop" type="button" aria-label="Close admin menu" hidden></button>
     <main class="main-content">
       <header class="topbar">
-        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open menu">☰</button>
-        <div><p class="eyebrow">ISH PROPERTIES</p><h1 id="view-title">Overview</h1></div>
+        <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="admin-sidebar">☰</button>
+        <div class="topbar-copy">
+          <nav class="breadcrumbs" aria-label="Breadcrumb"><span>Admin</span><span aria-hidden="true">/</span><span id="breadcrumb-current">Overview</span></nav>
+          <h1 id="view-title">Overview</h1>
+          <p id="page-description" class="topbar-description">Manage your website content and settings.</p>
+        </div>
         <a class="button button-outline" href="/" target="_blank" rel="noopener">View website</a>
       </header>
       <div id="notice" class="notice" role="status" aria-live="polite"></div>

@@ -151,6 +151,18 @@
       renderChips();
       renderResults();
     } catch (error) {
+      const rawConfig = window.ISH_SUPABASE_CONFIG;
+      const unconfigured = !rawConfig ||
+        !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(rawConfig.url || '') ||
+        !rawConfig.anonKey ||
+        rawConfig.anonKey.startsWith('YOUR_');
+      if (/not been configured|not configured|placeholder/i.test(error.message || '') || unconfigured) {
+        results.innerHTML = `<section class="ish-brochure-empty"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none"><path d="M15 5h23l13 13v41H15z" stroke="currentColor" stroke-width="3"/><path d="M38 5v14h13M23 33h20M23 41h20" stroke="currentColor" stroke-width="3"/></svg><h2>No brochures available yet</h2><p>New brochures are coming soon. Contact us to receive the latest ones.</p><a class="theme-btn btn-style-one" href="/contact/">Contact us</a></section>`;
+        status.textContent = '';
+        pagination.hidden = true;
+        results.setAttribute('aria-busy', 'false');
+        return;
+      }
       results.innerHTML = `<section class="ish-brochure-empty" role="alert"><h2>Brochures are temporarily unavailable</h2><p>${escapeHtml(error.message || 'Please try again later.')}</p><button class="theme-btn btn-style-two" type="button" data-retry>Try again</button></section>`;
       status.textContent = '';
       pagination.hidden = true;

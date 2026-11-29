@@ -6,6 +6,7 @@ const {
   createGoogleOAuthHandlers,
   GOOGLE_ATTEMPT_TTL_MS
 } = require('../server/google-auth');
+const { CANONICAL_LOCAL_ORIGIN, redirectLoopbackToLocalhost } = require('../server/canonical-host');
 const {
   requireAuth,
   csrfProtection,
@@ -190,6 +191,7 @@ test('Google authorization begins with state, nonce, PKCE, and an exact callback
   const authorization = new URL(response.redirectedTo);
   assert.equal(authorization.origin, 'https://accounts.google.com');
   assert.equal(authorization.searchParams.get('redirect_uri'), `${baseUrl}/admin-api/google/callback`);
+  assert.equal(new URL(authorization.searchParams.get('redirect_uri')).origin, baseUrl);
   assert.equal(authorization.searchParams.get('scope'), 'openid email profile');
   assert.equal(authorization.searchParams.get('prompt'), 'select_account');
   assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
@@ -203,6 +205,29 @@ test('Google authorization begins with state, nonce, PKCE, and an exact callback
   assert.equal(response.headers['Cache-Control'], 'no-store');
   assert.equal(oauthClient.authorizationOptions.prompt, 'select_account');
   assert.doesNotMatch(response.redirectedTo, /client_secret|private-test-verifier|sessionSecret/);
+});
+
+test('a sign-in callback accepts the state saved by the start request', async () => {
+  const payload = identityPayload();
+  const oauthClient = fakeOAuthClient(payload);
+  const { handlers } = handlersFor({ payload, oauthClient });
+  const session = fakeSession();
+  const startResponse = responseDouble();
+  await handlers.start(requestDouble(session), startResponse);
+  assert.equal(session.regenerated, false);
+  assert.equal(session.saved, 1);
+
+  const authorization = new URL(startResponse.redirectedTo);
+  payload.nonce = session.googleOAuthAttempt.nonce;
+  const callbackResponse = responseDouble();
+  await handlers.callback(requestDouble(session, {
+    state: authorization.searchParams.get('state'),
+    code: 'one-use-code'
+  }), callbackResponse);
+
+  assert.equal(callbackResponse.redirectedTo, '/admin/');
+  assert.equal(oauthClient.exchangeCalls, 1);
+  assert.equal(session.regenerated, true);
 });
 
 test('an allowlisted verified Google account reaches the dashboard after regenerating its session', async () => {
@@ -253,6 +278,8 @@ test('a non-allowlisted identity gets no admin session and only a generic denial
 
 test('missing, tampered, and expired state is rejected before exchanging a code', async () => {
   const { oauthClient, handlers } = handlersFor();
+  const failures = [];
+  const loggedHandlers = handlersFor({ options: { onStateFailure: reason => failures.push(reason) } }).handlers;
   for (const query of [
     { code: 'one-use-code' },
     { state: 'tampered-state', code: 'one-use-code' },
@@ -262,9 +289,14 @@ test('missing, tampered, and expired state is rejected before exchanging a code'
     session.googleOAuthAttempt = validAttempt();
     if (query.expired) session.googleOAuthAttempt.expiresAt = Date.now() - 1;
     const response = responseDouble();
-    await handlers.callback(requestDouble(session, query), response);
+    await loggedHandlers.callback(requestDouble(session, query), response);
     assert.match(response.redirectedTo, /error=state_mismatch$/);
   }
+  const missingSessionResponse = responseDouble();
+  await loggedHandlers.callback(requestDouble(null, { state: 'stored-test-state', code: 'one-use-code' }),
+    missingSessionResponse);
+  assert.match(missingSessionResponse.redirectedTo, /error=state_mismatch$/);
+  assert.deepEqual(failures, ['state differs', 'state differs', 'state expired', 'no session']);
   assert.equal(oauthClient.exchangeOptions, null);
 });
 
@@ -340,6 +372,24 @@ test('session cookie has safe flags, required scope, and 30-minute/8-hour limits
     path: ADMIN_SESSION_COOKIE_PATH
   });
   assert.equal(ABSOLUTE_TIMEOUT_MS, 8 * 60 * 60 * 1000);
+});
+
+test('requests at 127.0.0.1 redirect to the BASE_URL hostname', () => {
+  let nextCalled = false;
+  const response = responseDouble();
+  redirectLoopbackToLocalhost({
+    get: () => '127.0.0.1:3000',
+    originalUrl: '/admin-api/google/start?next=%2Fadmin'
+  }, response, () => { nextCalled = true; });
+  assert.equal(response.statusCode, 308);
+  assert.equal(response.redirectedTo, `${CANONICAL_LOCAL_ORIGIN}/admin-api/google/start?next=%2Fadmin`);
+  assert.equal(nextCalled, false);
+
+  redirectLoopbackToLocalhost({
+    get: () => 'localhost:3000',
+    originalUrl: '/admin-api/google/start'
+  }, responseDouble(), () => { nextCalled = true; });
+  assert.equal(nextCalled, true);
 });
 
 test('dashboard and admin APIs reject requests without a valid session', () => {

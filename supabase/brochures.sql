@@ -28,6 +28,119 @@ create index if not exists brochures_created_at_idx on public.brochures (created
 create unique index if not exists brochures_one_featured_idx
   on public.brochures (is_featured) where is_featured;
 
+create table if not exists public.brochure_activity_log (
+  id bigint generated always as identity primary key,
+  brochure_id uuid,
+  actor_email text not null,
+  action text not null,
+  title text not null,
+  occurred_at timestamptz not null default now()
+);
+
+alter table public.brochure_activity_log enable row level security;
+revoke all on public.brochure_activity_log from public, anon, authenticated;
+grant select on public.brochure_activity_log to authenticated;
+
+drop policy if exists brochure_activity_log_admin_read on public.brochure_activity_log;
+create policy brochure_activity_log_admin_read
+on public.brochure_activity_log for select
+to authenticated
+using (public.is_admin());
+
+create or replace function public.log_brochure_activity()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  action_name text;
+  item_id uuid;
+  item_title text;
+begin
+  if tg_op = 'INSERT' then
+    action_name := 'Uploaded brochure';
+    item_id := new.id;
+    item_title := new.title;
+  elsif tg_op = 'DELETE' then
+    action_name := 'Deleted brochure';
+    item_id := old.id;
+    item_title := old.title;
+  else
+    item_id := new.id;
+    item_title := new.title;
+    if old.status is distinct from new.status then
+      action_name := case when new.status = 'published' then 'Published brochure' else 'Unpublished brochure' end;
+    elsif old.file_path is distinct from new.file_path then
+      action_name := 'Replaced brochure file';
+    else
+      action_name := 'Edited brochure';
+    end if;
+  end if;
+
+  insert into public.brochure_activity_log (brochure_id, actor_email, action, title)
+  values (
+    item_id,
+    coalesce(auth.jwt() ->> 'email', 'unknown'),
+    action_name,
+    coalesce(item_title, 'Untitled brochure')
+  );
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.log_brochure_activity() from public, anon, authenticated;
+
+drop trigger if exists brochures_log_activity on public.brochures;
+create trigger brochures_log_activity
+after insert or update or delete on public.brochures
+for each row execute function public.log_brochure_activity();
+
+create table if not exists public.brochure_upload_rate_limits (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  window_started_at timestamptz not null default now(),
+  request_count integer not null default 0
+);
+
+alter table public.brochure_upload_rate_limits enable row level security;
+revoke all on public.brochure_upload_rate_limits from public, anon, authenticated;
+
+create or replace function public.consume_brochure_upload_rate_limit()
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_user_id uuid := auth.uid();
+  current_count integer;
+begin
+  if current_user_id is null or not public.is_admin() then
+    return false;
+  end if;
+
+  insert into public.brochure_upload_rate_limits (user_id, window_started_at, request_count)
+  values (current_user_id, now(), 1)
+  on conflict (user_id) do update
+  set window_started_at = case
+        when public.brochure_upload_rate_limits.window_started_at <= now() - interval '15 minutes' then now()
+        else public.brochure_upload_rate_limits.window_started_at
+      end,
+      request_count = case
+        when public.brochure_upload_rate_limits.window_started_at <= now() - interval '15 minutes' then 1
+        else public.brochure_upload_rate_limits.request_count + 1
+      end
+  returning request_count into current_count;
+  return current_count <= 20;
+end;
+$$;
+
+revoke all on function public.consume_brochure_upload_rate_limit() from public, anon;
+grant execute on function public.consume_brochure_upload_rate_limit() to authenticated;
+
 create or replace function public.set_brochure_updated_at()
 returns trigger
 language plpgsql
@@ -118,7 +231,7 @@ drop policy if exists brochures_storage_admin_insert on storage.objects;
 create policy brochures_storage_admin_insert
 on storage.objects for insert
 to authenticated
-with check (bucket_id in ('brochures', 'brochure-covers') and public.is_admin());
+with check (bucket_id = 'brochure-covers' and public.is_admin());
 
 drop policy if exists brochures_storage_admin_update on storage.objects;
 create policy brochures_storage_admin_update
