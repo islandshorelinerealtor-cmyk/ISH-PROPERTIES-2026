@@ -478,8 +478,19 @@ function auditPublishedSite(directory = outputDirectory) {
             ? path.resolve(directory, decodedPath.replace(/^[/\\]+/, ''))
             : path.resolve(path.dirname(currentPath), decodedPath);
           const relativeTarget = path.relative(directory, target);
-          if ((relativeTarget.startsWith(`..${path.sep}`) || relativeTarget === '..' || path.isAbsolute(relativeTarget)) ||
-              !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+          let targetExists = !relativeTarget.startsWith(`..${path.sep}`) &&
+            relativeTarget !== '..' && !path.isAbsolute(relativeTarget) &&
+            fs.existsSync(target) && fs.statSync(target).isFile();
+          if (!targetExists) {
+            const normalized = path.posix.normalize(decodedPath.startsWith('/') ? decodedPath : `/${decodedPath}`);
+            const routePath = normalized.endsWith('/') ? normalized : `${normalized}/`;
+            const routeTarget = routeMap[normalized] || routeMap[routePath];
+            if (routeTarget) {
+              const publishedRoute = resolvePublishedReference(directory, routeTarget);
+              targetExists = Boolean(publishedRoute && fs.existsSync(publishedRoute) && fs.statSync(publishedRoute).isFile());
+            }
+          }
+          if (!targetExists) {
             errors.push(`${path.relative(directory, currentPath)} -> ${value}`);
           }
         }

@@ -175,9 +175,9 @@ test('published-site audit checks local script, stylesheet, and image references
     assert.deepEqual(
       new Set(auditPublishedSite(fixture)),
       new Set([
-        'admin/login.html -> /assets/js/missing.js',
-        'admin/login.html -> /assets/css/missing.css',
-        'admin/login.html -> /assets/images/missing.png'
+        `${path.join('admin', 'login.html')} -> /assets/js/missing.js`,
+        `${path.join('admin', 'login.html')} -> /assets/css/missing.css`,
+        `${path.join('admin', 'login.html')} -> /assets/images/missing.png`
       ])
     );
   } finally {
