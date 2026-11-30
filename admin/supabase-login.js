@@ -3,10 +3,36 @@
 
   const notice = document.getElementById('notice');
   const button = document.getElementById('google-sign-in');
-  const showNotice = (message, type = 'error') => {
+  const messages = {
+    'E-CONFIG': 'The sign-in service is not configured. Please try again later.',
+    'E-NETWORK': 'The sign-in service is temporarily unavailable. Please try again later.',
+    'E-PROVIDER': 'Google sign-in is unavailable. Please try again later.',
+    'E-REDIRECT': 'Google sign-in is temporarily unavailable. Please try again later.'
+  };
+  const reasons = {
+    'E-CONFIG': 'Supabase browser configuration or SDK is missing or invalid.',
+    'E-NETWORK': 'Supabase could not be reached or returned a server error.',
+    'E-PROVIDER': 'Supabase rejected Google sign-in; check that the Google provider is enabled.',
+    'E-REDIRECT': 'Supabase rejected the configured OAuth redirect URL.'
+  };
+  const showNotice = (message, type = 'error', code) => {
     notice.textContent = message;
     notice.className = `notice show ${type}`;
+    if (code) {
+      const diagnostic = document.createElement('small');
+      diagnostic.className = 'diagnostic-code';
+      diagnostic.textContent = code;
+      notice.append(diagnostic);
+    }
   };
+
+  try {
+    window.ISHSupabase.getClient();
+  } catch (error) {
+    const code = window.ISHSupabase.authErrorCode(error);
+    console.error(`[ISH admin sign-in] ${code}: ${reasons[code]}`);
+    showNotice(messages[code], 'error', code);
+  }
 
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -18,10 +44,9 @@
       });
       if (error) throw error;
     } catch (error) {
-      const message = /configured yet/i.test(error.message || '')
-        ? 'The sign-in service has not been configured yet.'
-        : 'The sign-in service is temporarily unavailable. Please try again later.';
-      showNotice(message);
+      const code = window.ISHSupabase.authErrorCode(error);
+      console.error(`[ISH admin sign-in] ${code}: ${reasons[code]}`);
+      showNotice(messages[code], 'error', code);
       button.disabled = false;
     }
   });

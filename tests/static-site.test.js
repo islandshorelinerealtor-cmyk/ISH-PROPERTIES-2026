@@ -1,8 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { auditPublishedSite, buildStaticSite } = require('../scripts/build-static-site');
+const { auditPublishedSite, buildStaticSite, validateSupabaseConfig } = require('../scripts/build-static-site');
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'cloudflare-site');
@@ -17,7 +18,10 @@ test('Cloudflare export renders the current pages and static deployment data', a
   process.env.WEB3FORMS_ACCESS_KEY = secretSentinel;
   process.env.SUPABASE_SERVICE_ROLE_KEY = secretSentinel;
   try {
-    await buildStaticSite();
+    await buildStaticSite({
+      url: 'https://test-project.supabase.co',
+      anonKey: 'sb_publishable_TEST_BUILD_VALUE'
+    });
   } finally {
     if (previousWeb3Key === undefined) delete process.env.WEB3FORMS_ACCESS_KEY;
     else process.env.WEB3FORMS_ACCESS_KEY = previousWeb3Key;
@@ -60,7 +64,9 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(api['/api/public/settings'].logo, '/assets/images/logo.png');
   assert.equal(api['/api/public/settings'].favicon, '/assets/images/favicon.png');
   assert.match(home, /supabase-js@2\.119\.2/);
-  assert.match(config, /YOUR_PROJECT_REF/);
+  assert.match(config, /https:\/\/test-project\.supabase\.co/);
+  assert.equal(/sb_publishable_[A-Za-z0-9_-]+/.test(config), true);
+  assert.equal(/YOUR_PROJECT_REF|YOUR_SUPABASE_ANON_KEY|sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config), false);
   assert.equal(fs.existsSync(path.join(output, 'property.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'brochures.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'login.html')), true);
@@ -80,6 +86,51 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, '.env')), false);
   assert.equal(fs.readFileSync(path.join(output, 'health.txt'), 'utf8'), 'ok\n');
   assert.deepEqual(auditPublishedSite(output), []);
+});
+
+test('Cloudflare build rejects missing and placeholder Supabase configuration', async () => {
+  await assert.rejects(
+    buildStaticSite({ url: '', anonKey: '' }),
+    /Invalid Supabase URL in public\/config\.js/
+  );
+  assert.throws(
+    () => validateSupabaseConfig({
+      url: 'https://YOUR_PROJECT_REF.supabase.co',
+      anonKey: 'YOUR_SUPABASE_ANON_KEY'
+    }),
+    /Invalid Supabase URL in public\/config\.js/
+  );
+  assert.throws(
+    () => validateSupabaseConfig({
+      url: 'https://project-ref.supabase.co',
+      anonKey: 'YOUR_SUPABASE_ANON_KEY'
+    }),
+    /Invalid Supabase publishable key in public\/config\.js/
+  );
+  assert.throws(
+    () => validateSupabaseConfig({
+      url: 'https://project-ref.supabase.co',
+      anonKey: 'sb_secret_TEST_FAKE_VALUE'
+    }),
+    /never a secret, service_role, or private key/
+  );
+});
+
+test('published-site audit detects secret key markers and private key material', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-secret-audit-'));
+  try {
+    fs.writeFileSync(path.join(fixture, 'config.js'), [
+      'sb_secret_TEST_FAKE_VALUE',
+      'service_role',
+      '-----BEGIN PRIVATE KEY-----',
+      'fake private material',
+      '-----END PRIVATE KEY-----'
+    ].join('\n'));
+    fs.writeFileSync(path.join(fixture, '404.html'), '<!doctype html><title>Not found</title>');
+    assert.deepEqual(auditPublishedSite(fixture), ['config.js contains a server secret']);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
 });
 
 test('Netlify and Vercel output configuration points at the matching build directories', () => {

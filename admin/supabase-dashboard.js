@@ -64,12 +64,31 @@
   };
   const clientFor = () => client || (client = window.ISHSupabase.getClient());
 
-  function showAuthState(title, message, showLink) {
+  function showAuthState(title, message, showLink, diagnosticCode) {
     authTitle.textContent = title;
-    authMessage.textContent = message;
+    authMessage.replaceChildren(document.createTextNode(message));
+    if (diagnosticCode) {
+      const diagnostic = document.createElement('small');
+      diagnostic.className = 'diagnostic-code';
+      diagnostic.textContent = diagnosticCode;
+      authMessage.append(diagnostic);
+    }
     authLoginLink.hidden = !showLink;
     authCheck.hidden = false;
     shell.hidden = true;
+  }
+
+  function reportAuthError(error) {
+    const code = window.ISHSupabase.authErrorCode(error);
+    const reasons = {
+      'E-CONFIG': 'Supabase browser configuration or SDK is missing or invalid.',
+      'E-NETWORK': 'Supabase could not be reached or returned a server error.',
+      'E-PROVIDER': 'Supabase rejected Google sign-in; check that the Google provider is enabled.',
+      'E-REDIRECT': 'Supabase rejected the configured OAuth redirect URL.',
+      'E-NOT-AUTHORIZED': 'The signed-in Google account is not in the admin allowlist.'
+    };
+    console.error(`[ISH admin sign-in] ${code}: ${reasons[code]}`);
+    return code;
   }
 
   function clearIdleTimer() {
@@ -135,11 +154,18 @@
     const newOAuthSession = search.has('code');
     if (search.has('error') || search.has('error_description')) {
       const cancelled = search.get('error') === 'access_denied';
+      const code = cancelled ? null : reportAuthError({ message: search.get('error_description') || search.get('error') });
       history.replaceState({}, '', location.pathname);
       showAuthState(
         cancelled ? 'Sign-in cancelled' : 'Sign-in failed',
-        cancelled ? 'Google sign-in was cancelled. You can try again.' : 'Google sign-in could not be completed. Please try again.',
-        true
+        cancelled ? 'Google sign-in was cancelled. You can try again.' : {
+          'E-PROVIDER': 'Google sign-in is unavailable. Please try again later.',
+          'E-REDIRECT': 'Google sign-in is temporarily unavailable. Please try again later.',
+          'E-NETWORK': 'The sign-in service is temporarily unavailable. Please try again later.',
+          'E-CONFIG': 'The sign-in service is not configured. Please try again later.'
+        }[code] || 'Google sign-in could not be completed. Please try again.',
+        true,
+        code
       );
       return;
     }
@@ -159,14 +185,17 @@
       }
       const { data: authorized, error: authorizationError } = await supabase.rpc('is_admin');
       if (authorizationError) {
+        const code = reportAuthError({ code: 'E-NETWORK' });
         showAuthState(
           'Access could not be verified',
           'The property service is temporarily unavailable. Please try again later.',
-          true
+          true,
+          code
         );
         return;
       }
       if (authorized !== true) {
+        reportAuthError({ code: 'E-NOT-AUTHORIZED' });
         try {
           await clearSupabaseSession();
         } catch {
@@ -195,13 +224,15 @@
       enableIdleLogout();
       await showDashboard();
     } catch (error) {
-      const configured = /configured yet|could not be loaded/i.test(error.message || '');
+      const code = reportAuthError(error);
+      const configured = code === 'E-CONFIG';
       showAuthState(
         configured ? 'Sign-in unavailable' : 'Service unreachable',
         configured
-          ? 'The Supabase project has not been configured. Follow the setup checklist before signing in.'
+          ? 'The sign-in service is not configured. Please try again later.'
           : 'The property service could not be reached. Check your connection and try again.',
-        true
+        true,
+        code
       );
     }
   }

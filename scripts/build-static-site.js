@@ -33,6 +33,7 @@ const assetDirectories = ['css', 'documents', 'fonts', 'images', 'js'];
 const assetDirectoryNames = new Set(assetDirectories);
 const pageFileNames = new Set(pageFiles);
 const originalSiteHosts = new Set(['islandshoreline.org', 'www.islandshoreline.org']);
+const supabaseConfigPath = path.join(sourceDirectory, 'config.js');
 const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
 const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
 const staticApiPath = '/ish-static-api.json';
@@ -188,8 +189,6 @@ function copyAdminSite() {
   for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
     fs.copyFileSync(path.join(pdfjsDirectory, file), path.join(pdfjsOutputDirectory, file));
   }
-  fs.copyFileSync(path.join(sourceDirectory, 'config.js'), path.join(outputDirectory, 'config.js'));
-
   const leafletDirectory = path.join(root, 'node_modules', 'leaflet', 'dist');
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.css'), path.join(outputDirectory, 'assets', 'css', 'leaflet.css'));
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.js'), path.join(outputDirectory, 'assets', 'js', 'leaflet.js'));
@@ -332,18 +331,47 @@ function resolvePublishedReference(outputPath, value) {
   return path.resolve(outputPath, localPath || 'index.html');
 }
 
+function validateSupabaseConfig(config) {
+  if (!config || typeof config.url !== 'string' ||
+      !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url) ||
+      /YOUR_PROJECT_REF/i.test(config.url)) {
+    throw new Error('Invalid Supabase URL in public/config.js. Set url to https://<project-ref>.supabase.co.');
+  }
+  if (typeof config.anonKey !== 'string' || !config.anonKey.trim() ||
+      /YOUR_|placeholder/i.test(config.anonKey)) {
+    throw new Error('Invalid Supabase publishable key in public/config.js. Set anonKey to the project publishable (or legacy anon/public) key.');
+  }
+  if (/sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config.anonKey)) {
+    throw new Error('public/config.js must contain only a Supabase publishable (or legacy anon/public) key, never a secret, service_role, or private key.');
+  }
+  return { url: config.url, anonKey: config.anonKey };
+}
+
+function readSupabaseConfig() {
+  const contents = fs.readFileSync(supabaseConfigPath, 'utf8');
+  const readString = name => {
+    const match = contents.match(new RegExp(`\\b${name}\\s*:\\s*(['"])(.*?)\\1`));
+    return match ? match[2] : '';
+  };
+  return validateSupabaseConfig({
+    url: readString('url'),
+    anonKey: readString('anonKey')
+  });
+}
+
 function auditPublishedSite(directory = outputDirectory) {
   const errors = [];
   const forbiddenDirectories = new Set(['.git', '.wrangler', 'node_modules', 'private', 'secrets', 'server', 'uploads']);
   const secretPatterns = [
     /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
     /\bSUPABASE_SERVICE_ROLE_KEY\b/i,
-    /\bsb_secret_[A-Za-z0-9_-]{10,}/i,
+    /\bservice[_-]?role\b/i,
+    /\bsb_secret_[A-Za-z0-9_-]+/i,
     /\bGOOGLE_CLIENT_SECRET\b\s*[:=]\s*["'][^"']+/i,
     /\bSMTP_PASSWORD\b\s*[:=]\s*["'][^"']+/i,
     /\bSESSION_SECRET\b\s*[:=]\s*["'][^"']+/i
   ];
-  const textExtensions = new Set(['.css', '.html', '.js', '.json', '.txt', '.xml']);
+  const textExtensions = new Set(['.css', '.html', '.js', '.json', '.mjs', '.svg', '.txt', '.xml']);
   function auditOutputTree(currentDirectory) {
     if (!fs.existsSync(currentDirectory)) return;
     for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
@@ -465,7 +493,8 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
   };
 }
 
-async function buildStaticSite() {
+async function buildStaticSite(configOverride) {
+  const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
   fs.rmSync(outputDirectory, { recursive: true, force: true });
   fs.mkdirSync(outputDirectory, { recursive: true });
 
@@ -473,6 +502,10 @@ async function buildStaticSite() {
     copyDirectory(path.join(sourceDirectory, directory), path.join(outputDirectory, 'assets', directory));
   }
   copyAdminSite();
+  fs.writeFileSync(
+    path.join(outputDirectory, 'config.js'),
+    `window.ISH_SUPABASE_CONFIG = ${JSON.stringify(supabaseConfig, null, 2)};\n`
+  );
   rewritePublishedCss(outputDirectory);
 
   const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-export-'));
@@ -642,4 +675,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { auditPublishedSite, buildStaticSite, pageFiles };
+module.exports = { auditPublishedSite, buildStaticSite, pageFiles, validateSupabaseConfig };

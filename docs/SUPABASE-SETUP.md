@@ -7,9 +7,10 @@ The production site is a static Cloudflare Worker with a small Worker handler fo
 1. Create a Supabase project and enable two-factor authentication on the Supabase owner account.
 2. Record the project's region for the privacy notice. Update `[TO BE CONFIRMED]` in the generated `/privacy-policy/` after confirming the region.
 3. In **Project Settings → API**, copy the **Project URL** and the **publishable key** (a legacy anon/public key is also supported).
-4. Edit `public/config.js` and replace only its two placeholder strings:
+4. Edit `public/config.js` (the `url` string on line 2 and the `anonKey` string on line 3) and replace only its two placeholder strings:
    - `url`: the Project URL.
    - `anonKey`: the anon/public key.
+   The Cloudflare and Netlify static builds read these values from this file, not from `.env` or Wrangler variables. The build rejects placeholders, malformed project URLs, empty keys, secret/service-role keys, and private-key material before publishing. It generates `cloudflare-site/config.js` from the validated values.
 5. Never put a `service_role`/secret key, database password, Google client secret, or access token in `config.js`, `.env`, the Worker, or Git.
 
 `public/config.js` is the only project file that contains the public Supabase URL and publishable key. The brochure pages send that key in the `apikey` request header; authenticated admin requests additionally use the current user's Supabase access token. The key is public, not a service credential; RLS must enforce access.
@@ -99,13 +100,31 @@ The real production origin is `https://islandshoreline.org`. The Supabase projec
 1. Open **Authentication → Sign In / Providers → Google** and enable Google.
 2. Enter the Google OAuth **Client ID** and **Client Secret only in this Supabase dashboard form**.
 3. Open **Authentication → URL Configuration**:
-   - **Site URL:** `https://islandshoreline.org`
+   - **Site URL for the current staging deployment:** `https://ish-properties-2026.islandshorelinerealtor.workers.dev`
    - **Redirect URLs:**
-     - `https://islandshoreline.org/admin-api/dashboard.html`
-     - `http://localhost:3000/admin-api/dashboard.html` (local testing only)
+     - `https://ish-properties-2026.islandshorelinerealtor.workers.dev/admin-api/dashboard.html`
+     - `http://localhost:3000/admin-api/dashboard.html` (only if testing locally)
 4. Save the settings. Sign-in uses PKCE and returns to the exact dashboard URL.
 
+### Google Cloud OAuth client for staging
+
+- In **Authorized JavaScript origins**, add `https://ish-properties-2026.islandshorelinerealtor.workers.dev`.
+- In **Authorized redirect URIs**, add the Supabase callback using the project reference from `public/config.js`:
+  `https://<project-ref>.supabase.co/auth/v1/callback`
+  For example, if the configured URL is `https://abc123.supabase.co`, the callback is `https://abc123.supabase.co/auth/v1/callback`. This callback is not the Cloudflare dashboard URL.
+- In the Supabase Google provider settings, use this same Google OAuth Web client ID and secret. Keep the secret in Supabase only.
+
 The dashboard calls the `is_admin()` RPC after restoring the session. A false result signs the browser out and shows the generic message “This Google account is not authorized.” Authorization is also enforced by listing and Storage RLS, not by the dashboard UI.
+
+To allow the documented administrator Gmail, run in **Supabase SQL Editor** after running the schema:
+
+```sql
+insert into public.admin_emails (email)
+values (lower(trim('islandshorelinerealtor@gmail.com')))
+on conflict (email) do nothing;
+```
+
+Run SQL files in this order: `supabase/listings-schema.sql` first; then `supabase/brochures.sql` if the brochure admin feature is needed. The first file creates `admin_emails` and the `is_admin()` authorization function required for admin login.
 
 ## 5. Build and deploy the Cloudflare Worker
 
@@ -123,7 +142,7 @@ For the Cloudflare dashboard's Workers Builds settings, use:
 - **Build command:** `npm run build:cloudflare`
 - **Deploy command:** `npx wrangler deploy`
 
-The static build is self-contained: it creates a temporary SQLite database and uploads directory, uses committed page/data inputs, and does not read `.env` or pass deployment secrets to the rendering server. `cloudflare-site/` is generated and gitignored; `version.txt` records the commit hash. The build audits routes, local links, and server-only/secret files before returning successfully.
+The static build is self-contained: it creates a temporary SQLite database and uploads directory, uses committed page/data inputs, and does not read `.env` or Wrangler variables for Supabase configuration. The public URL and publishable key are taken from `public/config.js`; missing or placeholder values stop the build with an actionable error. `cloudflare-site/` is generated and gitignored; `config.js` is generated from the validated source values, and the build audits routes, local links, and server-only/secret files before returning successfully.
 
 `wrangler.jsonc` binds the generated `cloudflare-site` directory as static assets, routes the Worker to `islandshoreline.org` and `www.islandshoreline.org`, and runs the Worker first so it can resolve the static route manifest, public snapshot APIs, property previews, and `/sitemap-properties.xml`. The Worker canonicalizes `www` to the root domain.
 
