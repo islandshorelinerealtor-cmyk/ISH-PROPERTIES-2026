@@ -27,8 +27,10 @@
       if (brochureLink && item.id && window.BrochuresData) {
         window.BrochuresData.getListingBrochure(item.id).then(brochure => {
           if (!brochure) return;
-          brochureLink.href = window.BrochuresData.publicFileUrl('brochures', brochure.file_path, brochure.file_name);
-          brochureLink.hidden = false;
+          return window.BrochuresData.signedFileUrl('brochures', brochure.file_path).then(url => {
+            brochureLink.href = window.BrochuresData.withDownloadName(url, brochure.file_name);
+            brochureLink.hidden = false;
+          });
         }).catch(() => {
           brochureLink.hidden = true;
         });
@@ -76,10 +78,15 @@
 
       const mapContainer = document.getElementById('ish-property-map');
       if (window.L) {
-        const hasCoordinates = Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng));
-        const office = window.ISH_SITE_CONFIG.business.coordinates;
-        const center = hasCoordinates ? [Number(item.lat), Number(item.lng)] : [office.latitude, office.longitude];
-        const map = window.L.map(mapContainer).setView(center, hasCoordinates ? 14 : 11);
+        const hasCoordinates = item.lat != null && item.lng != null &&
+          String(item.lat).trim() !== '' && String(item.lng).trim() !== '' &&
+          Number.isFinite(Number(item.lat)) && Number(item.lat) >= -90 && Number(item.lat) <= 90 &&
+          Number.isFinite(Number(item.lng)) && Number(item.lng) >= -180 && Number(item.lng) <= 180;
+        const center = hasCoordinates ? [Number(item.lat), Number(item.lng)] : [9.07, 7.49];
+        const map = window.L.map(mapContainer).setView(center, hasCoordinates ? 14 : 6);
+        mapContainer.setAttribute('aria-label', hasCoordinates
+          ? `Map showing ${item.address || item.title || 'property location'}`
+          : 'No map location is available for this property');
         window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
           maxZoom: 19,
           attribution: '&copy; OpenStreetMap contributors'

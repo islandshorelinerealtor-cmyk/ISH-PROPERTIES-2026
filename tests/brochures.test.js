@@ -14,11 +14,15 @@ test('brochure database setup restricts reads and writes and configures public s
   assert.match(sql, /public\.is_admin\(\)/i);
   assert.match(sql, /create unique index if not exists brochures_one_featured_idx/i);
   assert.match(sql, /where id = brochure_id and status = 'published'/i);
-  assert.match(sql, /'brochures', 'brochures', true, 26214400, array\['application\/pdf'\]/i);
-  assert.match(sql, /'brochure-covers', 'brochure-covers', true, 2097152, array\['image\/jpeg', 'image\/png', 'image\/webp'\]/i);
+  assert.match(sql, /'brochures', 'brochures', false, 26214400, array\['application\/pdf'\]/i);
+  assert.match(sql, /'brochure-covers', 'brochure-covers', false, 2097152, array\['image\/jpeg', 'image\/png', 'image\/webp'\]/i);
   assert.match(sql, /brochure_activity_log/i);
   assert.match(sql, /consume_brochure_upload_rate_limit/i);
   assert.doesNotMatch(sql, /insert into public\.brochures/i);
+  assert.match(sql, /brochures_storage_published_read[\s\S]*?public\.brochures\.status = 'published'/i);
+  assert.match(sql, /brochures_covers_published_read[\s\S]*?public\.brochures\.status = 'published'/i);
+  assert.match(sql, /brochures_storage_admin_insert[\s\S]*?bucket_id in \('brochures', 'brochure-covers'\) and public\.is_admin\(\)/i);
+  assert.match(sql, /brochures_storage_admin_delete[\s\S]*?public\.is_admin\(\)/i);
 });
 
 test('public brochure requests use only the apikey header and published rows', () => {
@@ -27,17 +31,27 @@ test('public brochure requests use only the apikey header and published rows', (
   assert.match(data, /headers:\s*\{\s*apikey:\s*config\.anonKey\s*\}/);
   assert.doesNotMatch(data, /Authorization\s*:/);
   assert.match(data, /searchParams\.set\('download', downloadName\)/);
+  assert.match(data, /storage\/v1\/object\/sign/);
+  assert.doesNotMatch(data, /storage\/v1\/object\/public\/brochures/);
   assert.match(data, /brochure_download/);
 });
 
-test('brochure administration verifies is_admin and validates random-name PDF uploads', () => {
+test('brochure administration validates PDFs and uses direct resumable uploads', () => {
   const admin = read('admin/brochures-admin.js');
   assert.match(admin, /client\.rpc\('is_admin'\)/);
   assert.match(admin, /file\.slice\(0,\s*5\)/);
   assert.match(admin, /'%PDF-'/);
   assert.match(admin, /brochure-limits\.mjs/);
-  assert.match(admin, /functions\/v1\/brochure-upload/);
-  assert.match(admin, /X-CSRF-Token/);
+  assert.match(admin, /new window\.tus\.Upload\(file/);
+  assert.match(admin, /chunkSize:\s*6\s*\*\s*1024\s*\*\s*1024/);
+  assert.match(admin, /retryDelays:\s*delays/);
+  assert.match(admin, /removeFingerprintOnSuccess:\s*true/);
+  assert.match(admin, /createSignedUploadUrl\(path, \{ upsert: false \}\)/);
+  assert.match(admin, /uploadWithXhr\(signedUrl, 'PUT'/);
+  assert.match(admin, /onProgress:\s*\(bytesUploaded, bytesTotal\)/);
+  assert.match(admin, /formatMegabytes\(item\.bytesUploaded\)/);
+  assert.match(admin, /\.info\(path\)/);
+  assert.doesNotMatch(admin, /functions\/v1\/brochure-upload/);
   assert.match(admin, /20 PDF files per batch/);
   assert.match(admin, /brochure-publish-uploaded/);
   assert.match(admin, /item\.createdId = null/);
@@ -45,36 +59,61 @@ test('brochure administration verifies is_admin and validates random-name PDF up
   assert.doesNotMatch(admin, /cdnjs\.cloudflare\.com\/ajax\/libs\/pdf\.js/);
   assert.match(admin, /data-queue-cancel/);
   assert.match(admin, /data-queue-retry/);
-  assert.match(admin, /item\.status === 'queued'.*data-queue-cancel/);
+  assert.match(admin, /data-queue-delete/);
+  assert.match(admin, /\['uploading', 'queued', 'retrying'\]\.includes\(item\.status\)[\s\S]*?data-queue-cancel/);
+  assert.match(admin, /Delete "\$\{row\.title\}"\? This permanently removes the PDF and cannot be undone\./);
+  assert.match(admin, /button\.textContent = 'Deleting\.\.\.'/);
   assert.match(admin, /state\.rows/);
+  const insertUpload = admin.match(/async function insertUploadedBrochure\(item\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.ok(insertUpload.indexOf("uploadObject('brochures'") < insertUpload.indexOf("rest('/rest/v1/brochures'"));
+  const queueProcessor = admin.match(/async function processQueue\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(queueProcessor, /Promise\.all\(\[worker\(\), worker\(\)\]\)/);
+  const dashboard = read('admin/dashboard.html');
+  const build = read('scripts/build-static-site.js');
+  assert.match(dashboard, /assets\/js\/tus\.min\.js/);
+  assert.match(build, /tus-js-client[\s\S]*?tus\.min\.js/);
 });
 
-test('secure upload function requires an administrator session and CSRF token before validating PDF bytes', () => {
+test('brochure Edge Function only authorizes admins and handles CORS preflight first', () => {
   const handler = read('supabase/functions/brochure-upload/index.ts');
-  const pdfValidator = read('supabase/functions/_shared/brochure-pdf.mjs');
   const config = read('supabase/config.toml');
   assert.match(handler, /auth\/v1\/user/);
   assert.match(handler, /rest\/v1\/rpc\/is_admin/);
-  assert.match(handler, /X-CSRF-Token/);
-  assert.match(handler, /consume_brochure_upload_rate_limit/);
-  assert.match(handler, /crypto\.randomUUID\(\)\}\.pdf/);
-  assert.match(handler, /storage\/v1\/object\/brochures/);
-  assert.match(pdfValidator, /MAX_PDF_BYTES/);
-  assert.match(pdfValidator, /getDocument/);
-  assert.match(pdfValidator, /%PDF-/);
-  assert.match(pdfValidator, /Encrypted PDFs are not supported/);
-  assert.match(pdfValidator, /corrupt or unreadable/);
   assert.match(handler, /https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev/);
   assert.match(handler, /authorization, apikey, content-type, x-client-info, x-csrf-token, x-upsert/i);
-  assert.match(handler, /if \(request\.method === 'OPTIONS'\)[\s\S]*?return origin[\s\S]*?204[\s\S]*?try \{/);
+  assert.match(handler, /if \(request\.method === 'OPTIONS'\)[\s\S]*?204/);
+  assert.ok(handler.indexOf("request.method === 'OPTIONS'") < handler.indexOf('authenticatedAdmin(request)'));
+  assert.doesNotMatch(handler, /request\.formData|file\.arrayBuffer|storage\/v1\/object\/brochures/);
   assert.match(config, /\[functions\.brochure-upload\]\s*verify_jwt = false/);
+});
+
+test('individual brochure deletion confirms, cleans storage, and restores the row if PDF removal fails', () => {
+  const admin = read('admin/brochures-admin.js');
+  assert.match(admin, /Delete "\$\{row\.title\}"\? This permanently removes the PDF and cannot be undone\./);
+  assert.match(admin, /button\.textContent = 'Deleting\.\.\.'/);
+  const deletion = admin.match(/async function deleteBrochureRecord\(row\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.ok(deletion.indexOf("method: 'DELETE'") < deletion.indexOf("removeObjects('brochures'"));
+  assert.ok(deletion.indexOf("removeObjects('brochures'") < deletion.indexOf("method: 'POST'"));
+  assert.match(admin, /state\.selected\.delete\(row\.id\)/);
+  assert.match(admin, /void renderRows\(\)/);
+});
+
+test('public brochure cards use published-only signed URLs for private PDFs and covers', () => {
+  const page = read('public/js/brochures-page.js');
+  const property = read('public/js/property-page.js');
+  const sql = read('supabase/brochures.sql');
+  assert.match(page, /signedFileUrl\('brochures'/);
+  assert.match(page, /signedFileUrl\('brochure-covers'/);
+  assert.match(property, /signedFileUrl\('brochures'/);
+  assert.match(sql, /values \('brochures', 'brochures', false/);
+  assert.match(sql, /values \('brochure-covers', 'brochure-covers', false/);
 });
 
 test('listing requests and render results are scoped to the currently mounted listings view', () => {
   const dashboard = read('admin/supabase-dashboard.js');
-  assert.match(dashboard, /async function loadListings\(\) \{\s*const tbody = \$\('#listing-table-body'\);\s*if \(!tbody \|\| !tbody\.isConnected \|\| !view\.contains\(tbody\)\) return;/);
-  assert.match(dashboard, /tbody !== \$\('#listing-table-body'\) \|\| !tbody\.isConnected/);
-  assert.match(dashboard, /const searchInput = \$\('#listing-search'\);\s*if \(!searchInput \|\| !\$\(\'#listing-table-body\'\)\)/);
+  assert.match(dashboard, /async function loadListings\(token = viewGeneration\) \{\s*const tbody = \$\('#listing-table-body'\);\s*if \(!isCurrentView\(token\) \|\| activeView !== 'listings' \|\| !tbody \|\| !tbody\.isConnected \|\| !view\.contains\(tbody\)\) return;/);
+  assert.match(dashboard, /!isCurrentView\(token\) \|\| activeView !== 'listings' \|\| tbody !== \$\('#listing-table-body'\) \|\| !tbody\.isConnected/);
+  assert.match(dashboard, /const searchInput = \$\('#listing-search'\);\s*if \(!isCurrentView\(token\) \|\| activeView !== 'listings' \|\| !searchInput \|\| !\$\(\'#listing-table-body\'\)\) return;/);
   assert.match(dashboard, /console\.error\('\[ISH admin listings\] Unable to load listings\.'/);
 });
 

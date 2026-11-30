@@ -28,6 +28,7 @@
   const status = document.getElementById('ish-brochure-status');
   const pagination = document.getElementById('ish-brochure-pagination');
   let searchTimer;
+  let renderRequestId = 0;
 
   function readUrlState() {
     const params = new URLSearchParams(location.search);
@@ -69,12 +70,11 @@
     return new Date(b.created_at) - new Date(a.created_at);
   }
 
-  function renderCard(row) {
+  function renderCard(row, fileUrl, coverUrl) {
     const cover = row.cover_path
-      ? `<img data-brochure-cover src="${escapeHtml(window.BrochuresData.publicFileUrl('brochure-covers', row.cover_path))}" alt="" loading="lazy">`
+      ? `<img data-brochure-cover src="${escapeHtml(coverUrl)}" alt="" loading="lazy">`
       : pdfIcon;
-    const viewUrl = window.BrochuresData.publicFileUrl('brochures', row.file_path);
-    const downloadUrl = window.BrochuresData.publicFileUrl('brochures', row.file_path, row.file_name || `${row.slug}.pdf`);
+    const downloadUrl = window.BrochuresData.withDownloadName(fileUrl, row.file_name || `${row.slug}.pdf`);
     const listing = row.listing_id ? state.listings[row.listing_id] : null;
     const description = String(row.description || '').trim();
     const meta = `PDF${row.file_size ? ` · ${sizeLabel(row.file_size)}` : ''}${row.page_count ? ` · ${escapeHtml(row.page_count)} pages` : ''}`;
@@ -86,7 +86,7 @@
         <p class="ish-brochure-description">${escapeHtml(description)}</p>
         <p class="ish-brochure-meta">${meta}</p>
         <div class="ish-brochure-actions">
-          <a class="theme-btn btn-style-two" href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer">View</a>
+          <a class="theme-btn btn-style-two" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer">View</a>
           <a class="theme-btn btn-style-one" href="${escapeHtml(downloadUrl)}" data-brochure-download="${escapeHtml(row.id)}">Download</a>
         </div>
         ${listing ? `<p class="ish-brochure-property"><a href="/property/${encodeURIComponent(listing.slug)}/">View property</a></p>` : ''}
@@ -94,7 +94,8 @@
     </article>`;
   }
 
-  function renderResults() {
+  async function renderResults() {
+    const renderId = ++renderRequestId;
     const term = state.search.toLocaleLowerCase();
     const rows = state.rows.filter(row => {
       if (state.category && row.category !== state.category) return false;
@@ -106,7 +107,26 @@
     state.page = Math.min(state.page, pages);
     const pageRows = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
     if (pageRows.length) {
-      results.innerHTML = pageRows.map(renderCard).join('');
+      results.setAttribute('aria-busy', 'true');
+      results.innerHTML = '<div class="ish-brochure-grid" aria-label="Loading brochures"><div class="ish-brochure-skeleton"></div><div class="ish-brochure-skeleton"></div><div class="ish-brochure-skeleton"></div></div>';
+      try {
+        const cards = await Promise.all(pageRows.map(async row => ({
+          row,
+          fileUrl: await window.BrochuresData.signedFileUrl('brochures', row.file_path),
+          coverUrl: row.cover_path
+            ? await window.BrochuresData.signedFileUrl('brochure-covers', row.cover_path)
+            : ''
+        })));
+        if (renderId !== renderRequestId) return;
+        results.innerHTML = cards.map(({ row, fileUrl, coverUrl }) => renderCard(row, fileUrl, coverUrl)).join('');
+      } catch (error) {
+        if (renderId !== renderRequestId) return;
+        results.innerHTML = `<section class="ish-brochure-empty" role="alert"><h2>Brochures are temporarily unavailable</h2><p>${escapeHtml(error.message || 'Please try again later.')}</p><button class="theme-btn btn-style-two" type="button" data-retry>Try again</button></section>`;
+        status.textContent = '';
+        pagination.hidden = true;
+        results.setAttribute('aria-busy', 'false');
+        return;
+      }
       results.querySelectorAll('[data-brochure-cover]').forEach(image => {
         image.addEventListener('error', () => {
           image.parentElement.innerHTML = pdfIcon;

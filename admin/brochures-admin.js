@@ -27,12 +27,19 @@
     queue: [],
     duplicateSignatures: new Set(),
     slugReservations: new Set(),
+    signedUrlCache: new Map(),
     queueProcessing: false,
     actionsBound: false,
-    opened: false,
-    csrfToken: ''
+    viewToken: 0,
+    router: null,
+    mountController: null,
+    renderRequestId: 0
   };
   let pdfjsPromise;
+
+  function isCurrentView(token = state.viewToken) {
+    return Boolean(state.router && state.router.isCurrent(token));
+  }
 
   function config() {
     return window.ISH_SUPABASE_CONFIG;
@@ -69,17 +76,30 @@
   }
 
   function showNotice(message, type = 'success') {
+    if (!isCurrentView()) return;
     const notice = $('#notice');
     notice.textContent = message;
     notice.className = `notice show ${type}`;
     notice.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  function setActiveNavigation() {
-    document.querySelectorAll('#navigation [data-view]').forEach(button => {
-      button.classList.toggle('active', button.dataset.view === 'brochures');
-    });
-    $('#view-title').textContent = 'Brochures';
+  function setView(token, router) {
+    state.viewToken = token;
+    state.router = router;
+  }
+
+  function unmount() {
+    state.mountController?.abort();
+    state.mountController = null;
+    state.actionsBound = false;
+    state.renderRequestId += 1;
+    state.router = null;
+  }
+
+  function refreshList(token, message, type = 'success') {
+    if (!isCurrentView(token)) return;
+    state.router.navigate('brochures');
+    if (message) showNotice(message, type);
   }
 
   function categoryOptions(selected = '') {
@@ -94,10 +114,20 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  function storageUrl(bucket, path, downloadName) {
-    const url = new URL(`/storage/v1/object/public/${bucket}/${String(path || '').split('/').map(encodeURIComponent).join('/')}`, config().url);
-    if (downloadName) url.searchParams.set('download', downloadName);
-    return url.href;
+  function formatMegabytes(value) {
+    return `${((Number(value) || 0) / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  async function signedStorageUrl(bucket, path, downloadName) {
+    const cacheKey = `${bucket}:${path}:${downloadName || ''}`;
+    const cached = state.signedUrlCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() + 30000) return cached.url;
+    const options = downloadName ? { download: downloadName } : {};
+    const { data, error } = await clientFor().storage.from(bucket).createSignedUrl(path, 60, options);
+    if (error) throw error;
+    const url = new URL(data.signedUrl, config().url).href;
+    state.signedUrlCache.set(cacheKey, { url, expiresAt: Date.now() + 60 * 1000 });
+    return url;
   }
 
   function confirmAction(message) {
@@ -113,85 +143,195 @@
     });
   }
 
-  async function uploadObject(bucket, path, file, contentType, progress, signal) {
-    const isPdf = bucket === 'brochures';
-    if (isPdf) await refreshCsrfToken();
+  function reportUploadProgress(item, bytesUploaded, bytesTotal, onProgress) {
+    if (item) {
+      item.bytesUploaded = bytesUploaded;
+      item.progress = bytesTotal ? Math.min(100, Math.round(bytesUploaded / bytesTotal * 100)) : 0;
+      if (item.status === 'retrying') item.status = 'uploading';
+      item.statusText = item.status === 'uploading' ? 'Uploading' : item.statusText;
+      renderQueue();
+    }
+    if (onProgress) onProgress(bytesUploaded, bytesTotal);
+  }
+
+  function resumableEndpoint() {
+    const hostname = new URL(config().url).hostname;
+    if (!/^[a-z0-9-]+\.supabase\.co$/i.test(hostname)) {
+      throw new Error('The Supabase project URL cannot be used for resumable uploads.');
+    }
+    return `https://${hostname.replace(/\.supabase\.co$/i, '.storage.supabase.co')}/storage/v1/upload/resumable`;
+  }
+
+  function abortError() {
+    return new DOMException('Upload cancelled.', 'AbortError');
+  }
+
+  function uploadWithTus(file, path, onProgress, signal, item) {
+    const delays = [0, 1000, 3000, 5000];
     return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const url = isPdf
-        ? new URL('/functions/v1/brochure-upload', config().url)
-        : new URL(`/storage/v1/object/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`, config().url);
-      xhr.open('POST', url.href);
-      xhr.setRequestHeader('apikey', config().anonKey);
-      xhr.setRequestHeader('Authorization', `Bearer ${state.session.access_token}`);
-      if (isPdf) xhr.setRequestHeader('X-CSRF-Token', state.csrfToken);
-      else {
-        xhr.setRequestHeader('Content-Type', contentType);
-        xhr.setRequestHeader('x-upsert', 'false');
+      let settled = false;
+      const upload = new window.tus.Upload(file, {
+        endpoint: resumableEndpoint(),
+        chunkSize: 6 * 1024 * 1024,
+        retryDelays: delays,
+        removeFingerprintOnSuccess: true,
+        headers: {
+          apikey: config().anonKey,
+          Authorization: `Bearer ${state.session.access_token}`,
+          'x-upsert': 'false'
+        },
+        metadata: {
+          bucketName: 'brochures',
+          objectName: path,
+          contentType: 'application/pdf',
+          cacheControl: '3600'
+        },
+        onProgress: (bytesUploaded, bytesTotal) => {
+          reportUploadProgress(item, bytesUploaded, bytesTotal, onProgress);
+        },
+        onShouldRetry: (error, retryAttempt) => {
+          const status = error.originalResponse?.getStatus();
+          const retryable = status == null || status === 408 || status === 429 || status >= 500;
+          if (retryable && retryAttempt < delays.length && item) {
+            item.status = 'retrying';
+            item.statusText = `Retrying (${retryAttempt + 1}/${delays.length})`;
+            renderQueue();
+          }
+          return retryable && retryAttempt < delays.length;
+        },
+        onError: error => finish(error),
+        onSuccess: () => finish(null, path)
+      });
+      if (item) item.upload = upload;
+
+      function finish(error, result) {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', handleAbort);
+        if (item?.upload === upload) item.upload = null;
+        if (error) reject(error);
+        else resolve(result);
       }
+
+      function handleAbort() {
+        upload.abort(false).then(() => finish(abortError()), () => finish(abortError()));
+      }
+
+      if (signal?.aborted) {
+        handleAbort();
+        return;
+      }
+      signal?.addEventListener('abort', handleAbort, { once: true });
+      upload.findPreviousUploads().then(previousUploads => {
+        if (signal?.aborted) {
+          handleAbort();
+          return;
+        }
+        if (previousUploads.length) upload.resumeFromPreviousUpload(previousUploads[0]);
+        upload.start();
+      }).catch(error => finish(error));
+    });
+  }
+
+  function uploadWithXhr(url, method, file, headers, onProgress, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(abortError());
+        return;
+      }
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
       xhr.upload.onprogress = event => {
-        if (event.lengthComputable) progress(Math.round((event.loaded / event.total) * 100));
+        if (event.lengthComputable) onProgress(event.loaded, event.total);
       };
       xhr.onload = () => {
         let data = {};
         try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
         if (xhr.status >= 200 && xhr.status < 300) {
-          if (isPdf && !/^[0-9a-f-]{36}\.pdf$/i.test(data.path || '')) {
-            reject(new Error('The secure upload service returned an invalid file path.'));
-            return;
-          }
-          resolve(isPdf ? data.path : path);
+          resolve(data);
           return;
         }
         reject(new Error(data.error || data.message || `Storage upload failed (${xhr.status}).`));
       };
-      xhr.onerror = () => reject(new Error('The upload connection failed. Check your connection and retry.'));
-      xhr.onabort = () => reject(new DOMException('Upload cancelled.', 'AbortError'));
+      xhr.onerror = () => {
+        const error = new Error('The upload connection failed. Check your connection and retry.');
+        error.networkError = true;
+        reject(error);
+      };
+      xhr.onabort = () => reject(abortError());
+      const abort = () => xhr.abort();
       if (signal) {
-        if (signal.aborted) {
-          xhr.abort();
-          return;
-        }
-        signal.addEventListener('abort', () => xhr.abort(), { once: true });
+        signal.addEventListener('abort', abort, { once: true });
       }
-      if (isPdf) {
-        const form = new FormData();
-        form.append('file', file, sanitizeFileName(file.name));
-        xhr.send(form);
-      } else {
-        xhr.send(file);
-      }
+      xhr.onloadend = () => signal?.removeEventListener('abort', abort);
+      xhr.send(file);
     });
-    $('#brochure-upload-queue').addEventListener('input', event => {
-      const target = event.target;
-      const item = state.queue.find(row => row.id === (target.dataset.queueTitle || target.dataset.queueCategory));
-      if (!item) return;
-      if (target.matches('[data-queue-title]')) item.title = target.value;
-      if (target.matches('[data-queue-category]')) item.category = target.value;
-    });
-    $('#brochure-publish-uploaded').addEventListener('click', async () => {
-      const ids = state.queue.filter(item => item.status === 'done' && item.createdId).map(item => item.createdId);
-      if (!ids.length) return;
+  }
+
+  async function uploadPdfWithSignedUrl(file, path, onProgress, signal, item) {
+    const retryDelays = [0, 1000, 3000, 5000];
+    for (let attempt = 0; ; attempt += 1) {
       try {
-        await rest('/rest/v1/brochures', {
-          method: 'PATCH',
-          query: new URLSearchParams({ id: `in.(${ids.join(',')})` }),
-          body: { status: 'published' },
-          headers: { Prefer: 'return=minimal' }
-        });
-        const publishedIds = new Set(ids);
-        state.queue.forEach(item => {
-          if (!publishedIds.has(item.createdId)) return;
-          item.createdId = null;
-          item.statusText = 'Published';
-        });
-        renderQueue();
-        showNotice(`${ids.length} brochure${ids.length === 1 ? '' : 's'} published.`);
-        await open();
+        const { data, error } = await clientFor().storage.from('brochures')
+          .createSignedUploadUrl(path, { upsert: false });
+        if (error) throw error;
+        const signedUrl = new URL(data.signedUrl, config().url).href;
+        await uploadWithXhr(signedUrl, 'PUT', file, {
+          apikey: config().anonKey,
+          Authorization: `Bearer ${state.session.access_token}`,
+          'Content-Type': 'application/pdf',
+          'x-upsert': 'false'
+        }, (uploaded, total) => reportUploadProgress(item, uploaded, total, onProgress), signal);
+        return path;
       } catch (error) {
-        showNotice(error.message || 'The uploaded brochures could not be published.', 'error');
+        const networkFailure = error.networkError || error instanceof TypeError;
+        if (error.name === 'AbortError' || !networkFailure || attempt + 1 >= retryDelays.length) throw error;
+        if (item) {
+          item.status = 'retrying';
+          item.statusText = `Retrying (${attempt + 1}/${retryDelays.length - 1})`;
+          renderQueue();
+        }
+        await new Promise(resolve => window.setTimeout(resolve, retryDelays[attempt + 1]));
       }
-    });
+    }
+  }
+
+  async function verifyUploadedObject(path, file) {
+    const { data, error } = await clientFor().storage.from('brochures').info(path);
+    if (error) throw error;
+    const size = Number(data?.size ?? data?.metadata?.size);
+    const contentType = data?.mimetype || data?.metadata?.mimetype || data?.contentType;
+    if (size !== file.size || contentType !== 'application/pdf') {
+      throw new Error('The stored PDF size or content type does not match the selected file.');
+    }
+  }
+
+  async function uploadObject(bucket, path, file, contentType, onProgress = () => {}, signal, item) {
+    const objectPath = path || `${crypto.randomUUID()}.pdf`;
+    if (bucket === 'brochures') {
+      try {
+        if (window.tus?.Upload) {
+          await uploadWithTus(file, objectPath, onProgress, signal, item);
+        } else {
+          await uploadPdfWithSignedUrl(file, objectPath, onProgress, signal, item);
+        }
+        await verifyUploadedObject(objectPath, file);
+      } catch (error) {
+        await cleanupObjects([removeObjects('brochures', [objectPath])], error);
+        throw error;
+      }
+      return objectPath;
+    }
+
+    const url = new URL(`/storage/v1/object/${bucket}/${objectPath.split('/').map(encodeURIComponent).join('/')}`, config().url);
+    await uploadWithXhr(url.href, 'POST', file, {
+      apikey: config().anonKey,
+      Authorization: `Bearer ${state.session.access_token}`,
+      'Content-Type': contentType,
+      'x-upsert': 'false'
+    }, onProgress, signal);
+    return objectPath;
   }
 
   async function removeObjects(bucket, paths) {
@@ -226,22 +366,11 @@
 
   async function validatePdf(file) {
     if (!/\.pdf$/i.test(file.name)) throw new Error('Only files with the .pdf extension are accepted.');
-    if (file.type !== 'application/pdf') throw new Error('The selected file must have the application/pdf file type.');
     const limit = await maxPdfBytes;
     if (file.size > limit) throw new Error(`This PDF exceeds the ${formatSize(limit)} file-size limit.`);
     if (file.size < 5) throw new Error('The file is too small to be a valid PDF.');
     const signatureBytes = new Uint8Array(await file.slice(0, 5).arrayBuffer());
     if (String.fromCharCode(...signatureBytes) !== '%PDF-') throw new Error('The file does not have a valid PDF signature.');
-    try {
-      const pdf = await (await getPdfJs()).getDocument({ data: await file.arrayBuffer() }).promise;
-      if (!Number.isInteger(pdf.numPages) || pdf.numPages < 1) throw new Error('The PDF has no readable pages.');
-      await pdf.destroy();
-    } catch (error) {
-      if (/password|encrypt/i.test(error?.message || '')) {
-        throw new Error('Encrypted PDFs are not supported. Remove the password and try again.');
-      }
-      throw new Error('This PDF is corrupt or unreadable. Please choose a valid PDF.');
-    }
     return signature(file);
   }
 
@@ -287,7 +416,7 @@
     throw new Error('A unique brochure slug could not be generated.');
   }
 
-  async function loadBrochures() {
+  async function loadBrochures(token = state.viewToken) {
     const rows = [];
     for (let offset = 0; ; offset += 1000) {
       const query = new URLSearchParams({
@@ -297,16 +426,18 @@
         offset: String(offset)
       });
       const page = await rest('/rest/v1/brochures', { query });
+      if (!isCurrentView(token)) return;
       rows.push(...page);
       if (page.length < 1000) break;
     }
+    if (!isCurrentView(token)) return;
     state.rows = rows;
     state.duplicateSignatures = new Set(state.rows.map(row =>
       `${Number(row.file_size) || 0}:${sanitizeFileName(row.file_name).toLocaleLowerCase()}`
     ));
   }
 
-  async function loadListings() {
+  async function loadListings(token = state.viewToken) {
     const rows = [];
     for (let offset = 0; ; offset += 1000) {
       const query = new URLSearchParams({
@@ -316,9 +447,11 @@
         offset: String(offset)
       });
       const page = await rest('/rest/v1/listings', { query });
+      if (!isCurrentView(token)) return;
       rows.push(...page);
       if (page.length < 1000) break;
     }
+    if (!isCurrentView(token)) return;
     state.listings = rows;
   }
 
@@ -336,21 +469,38 @@
     });
   }
 
-  function renderRows() {
+  async function renderRows(token = state.viewToken) {
+    if (!isCurrentView(token)) return;
+    const renderId = ++state.renderRequestId;
+    const body = $('#brochure-admin-rows');
+    if (!body) return;
     const rows = visibleRows();
     const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     state.page = Math.min(state.page, pages);
     const pageRows = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
-    const body = $('#brochure-admin-rows');
+    let signedRows;
+    try {
+      signedRows = await Promise.all(pageRows.map(async row => ({
+        row,
+        coverUrl: row.cover_path ? await signedStorageUrl('brochure-covers', row.cover_path) : null
+      })));
+    } catch (error) {
+      if (isCurrentView(token) && renderId === state.renderRequestId && body.isConnected) {
+        body.innerHTML = '<tr><td colspan="10" class="empty">Brochure covers are temporarily unavailable.</td></tr>';
+        showNotice(error.message || 'Brochure covers could not be loaded.', 'error');
+      }
+      return;
+    }
+    if (!isCurrentView(token) || renderId !== state.renderRequestId || body !== $('#brochure-admin-rows') || !body.isConnected) return;
     if (!pageRows.length) {
       body.innerHTML = `<tr><td colspan="10" class="empty">${state.rows.length
         ? 'No brochures match this view.'
         : 'No brochures yet. Upload your first PDF.'}</td></tr>`;
     } else {
-      body.innerHTML = pageRows.map(row => {
+      body.innerHTML = signedRows.map(({ row, coverUrl }) => {
         const listing = state.listings.find(item => item.id === row.listing_id);
-        const thumb = row.cover_path
-          ? `<img src="${escapeHtml(storageUrl('brochure-covers', row.cover_path))}" alt="">`
+        const thumb = coverUrl
+          ? `<img src="${escapeHtml(coverUrl)}" alt="">`
           : '<span class="listing-admin-thumb-empty">PDF</span>';
         return `<tr>
           <td><input type="checkbox" aria-label="Select ${escapeHtml(row.title)}" data-select-brochure="${escapeHtml(row.id)}"${state.selected.has(row.id) ? ' checked' : ''}></td>
@@ -362,7 +512,7 @@
           <td><div class="listing-row-actions">
             <button class="button button-outline" type="button" data-action="edit" data-id="${escapeHtml(row.id)}">Edit</button>
             <button class="button button-outline" type="button" data-action="replace" data-id="${escapeHtml(row.id)}">Replace file</button>
-            <a class="button button-outline" href="${escapeHtml(storageUrl('brochures', row.file_path, row.file_name))}" download>Download</a>
+            <button class="button button-outline" type="button" data-action="download-file" data-id="${escapeHtml(row.id)}">Download</button>
             <button class="button button-outline" type="button" data-action="toggle-status" data-id="${escapeHtml(row.id)}">${row.status === 'published' ? 'Unpublish' : 'Publish'}</button>
             <button class="button button-danger" type="button" data-action="delete" data-id="${escapeHtml(row.id)}">Delete</button>
             <input type="file" accept=".pdf,application/pdf" data-replace-input="${escapeHtml(row.id)}" hidden>
@@ -373,18 +523,20 @@
     $('#brochure-pagination').innerHTML = `<span>Page ${state.page} of ${pages} · ${rows.length} brochures</span><div><button class="button button-outline" type="button" data-action="page" data-page="${Math.max(1, state.page - 1)}"${state.page <= 1 ? ' disabled' : ''}>Previous</button> <button class="button button-outline" type="button" data-action="page" data-page="${Math.min(pages, state.page + 1)}"${state.page >= pages ? ' disabled' : ''}>Next</button></div>`;
   }
 
-  function renderQueue() {
+  function renderQueue(token = state.viewToken) {
+    if (!isCurrentView(token)) return;
     const container = $('#brochure-upload-queue');
     if (!container) return;
     container.innerHTML = state.queue.map(item => `<article class="array-card" data-queue-id="${escapeHtml(item.id)}">
-      <div class="panel-header"><div><strong>${escapeHtml(item.file.name)}</strong><small class="muted"> · ${formatSize(item.file.size)} · ${escapeHtml(item.statusText || item.status)}</small></div>
-      ${item.status === 'uploading' || item.status === 'queued' || item.status === 'retry' ? `<button class="button button-outline" type="button" data-queue-cancel="${escapeHtml(item.id)}">Cancel</button>` : ''}
-      ${(item.status === 'failed' || item.status === 'cancelled') && item.retryable !== false ? `<button class="button button-outline" type="button" data-queue-retry="${escapeHtml(item.id)}">Retry</button>` : ''}
+      <div class="panel-header"><div><strong>${escapeHtml(item.file.name)}</strong><small class="muted brochure-upload-progress-label">${formatSize(item.file.size)} · ${escapeHtml(item.statusText || item.status)} · ${Number(item.progress) || 0}% · ${formatMegabytes(item.bytesUploaded)} / ${formatMegabytes(item.file.size)}</small></div>
+      ${['uploading', 'queued', 'retrying'].includes(item.status) ? `<button class="button button-outline" type="button" data-queue-cancel="${escapeHtml(item.id)}">Cancel</button>` : ''}
+      ${['failed', 'cancelled'].includes(item.status) && item.retryable !== false ? `<button class="button button-outline" type="button" data-queue-retry="${escapeHtml(item.id)}">${item.status === 'cancelled' ? 'Resume' : 'Retry'}</button>` : ''}
+      ${item.status === 'done' && item.createdId ? `<button class="button button-danger" type="button" data-queue-delete="${escapeHtml(item.id)}">Delete</button>` : ''}
       </div>
-      ${item.status === 'queued' || item.status === 'retry' || item.status === 'uploading'
+      ${['queued', 'retrying', 'uploading'].includes(item.status)
         ? `<div class="form-grid brochure-queue-fields">
-          <label class="field">Title<input type="text" maxlength="200" value="${escapeHtml(item.title)}" data-queue-title="${escapeHtml(item.id)}"${item.status === 'uploading' ? ' disabled' : ''}></label>
-          <label class="field">Category<select data-queue-category="${escapeHtml(item.id)}"${item.status === 'uploading' ? ' disabled' : ''}>${categoryOptions(item.category)}</select></label>
+          <label class="field">Title<input type="text" maxlength="200" value="${escapeHtml(item.title)}" data-queue-title="${escapeHtml(item.id)}"${['uploading', 'retrying'].includes(item.status) ? ' disabled' : ''}></label>
+          <label class="field">Category<select data-queue-category="${escapeHtml(item.id)}"${['uploading', 'retrying'].includes(item.status) ? ' disabled' : ''}>${categoryOptions(item.category)}</select></label>
         </div>` : `<p class="muted">${escapeHtml(item.title || titleFromFileName(item.file.name))} · ${escapeHtml(item.category || 'Other')}</p>`}
       ${item.duplicateWarning ? '<p class="field-warning" role="status">A brochure with the same filename and size already exists. Review before continuing.</p>' : ''}
       <progress max="100" value="${Number(item.progress) || 0}" aria-label="Upload progress for ${escapeHtml(item.file.name)}"></progress>
@@ -394,13 +546,13 @@
     const failed = state.queue.filter(item => item.status === 'failed').length;
     const summary = $('#brochure-upload-summary');
     if (summary) {
-      const active = state.queue.some(item => ['queued', 'retry', 'uploading'].includes(item.status));
+      const active = state.queue.some(item => ['queued', 'retrying', 'uploading'].includes(item.status));
       summary.textContent = active ? 'Uploading brochures…' : state.queue.length
         ? `${completed} uploaded, ${failed} failed`
         : '';
       const publishable = state.queue.some(item => item.status === 'done' && item.createdId);
       $('#brochure-publish-uploaded').hidden = active || !publishable;
-      $('#brochure-start-upload').hidden = !state.queue.some(item => ['queued', 'retry'].includes(item.status));
+      $('#brochure-start-upload').hidden = !state.queue.some(item => item.status === 'queued');
       $('#brochure-start-upload').disabled = active;
     }
   }
@@ -411,13 +563,12 @@
     const title = String(item.title || titleFromFileName(cleanName)).trim();
     const slug = await uniqueSlug(title, null, true);
     const id = crypto.randomUUID();
-    let filePath = null;
+    let filePath = item.filePath || `${crypto.randomUUID()}.pdf`;
+    item.filePath = filePath;
     const uploaded = { pdf: false, cover: null };
     try {
-      filePath = await uploadObject('brochures', null, file, 'application/pdf', percent => {
-        item.progress = percent;
-        renderQueue();
-      }, item.controller.signal);
+      filePath = await uploadObject('brochures', filePath, file, 'application/pdf', null, item.controller.signal, item);
+      item.filePath = filePath;
       uploaded.pdf = true;
       let coverPath = null;
       let pageCount = null;
@@ -441,8 +592,10 @@
       await rest('/rest/v1/brochures', { method: 'POST', body: record, headers: { Prefer: 'return=minimal' } });
       item.status = 'done';
       item.progress = 100;
+      item.bytesUploaded = file.size;
       item.createdId = id;
-      item.statusText = coverPath ? `Saved as draft · ${pageCount} pages` : 'Saved as draft · PDF cover unavailable';
+      item.statusText = 'Done · saved as draft';
+      item.error = '';
       state.duplicateSignatures.add(signature(file));
       return true;
     } catch (error) {
@@ -462,35 +615,43 @@
     item.statusText = 'Uploading';
     item.error = '';
     item.progress = 0;
+    item.bytesUploaded = 0;
     renderQueue();
     try {
       await validatePdf(item.file);
       await insertUploadedBrochure(item);
-      await loadBrochures();
-      renderRows();
     } catch (error) {
       item.status = error.name === 'AbortError' ? 'cancelled' : 'failed';
       item.statusText = item.status === 'cancelled' ? 'Cancelled' : 'Failed';
       item.error = error.message || 'This file could not be uploaded.';
+    }
+    if (item.status === 'done') {
+      try {
+        await loadBrochures();
+        void renderRows();
+      } catch (error) {
+        showNotice(`The upload completed, but the brochure list could not be refreshed: ${error.message}`, 'error');
+      }
     }
     renderQueue();
   }
 
   async function processQueue() {
     if (state.queueProcessing) return;
-    const pending = state.queue.filter(item => item.status === 'queued' || item.status === 'retry');
+    const pending = state.queue.filter(item => item.status === 'queued');
     if (!pending.length) return;
     state.queueProcessing = true;
     const worker = async () => {
       while (pending.length) {
         const item = pending.shift();
-        if (item) await runQueueItem(item);
+        if (item?.status === 'queued') await runQueueItem(item);
       }
     };
     try {
       await Promise.all([worker(), worker()]);
     } finally {
       state.queueProcessing = false;
+      if (state.queue.some(item => item.status === 'queued')) void processQueue();
     }
   }
 
@@ -507,13 +668,13 @@
       const duplicate = state.duplicateSignatures.has(sig) || alreadyQueued;
       state.queue.push({
         id: crypto.randomUUID(), file, status: 'queued', progress: 0,
-        title: titleFromFileName(file.name), category: 'Other', duplicateWarning: duplicate
+        bytesUploaded: 0, title: titleFromFileName(file.name), category: 'Other', duplicateWarning: duplicate
       });
     }
     renderQueue();
   }
 
-  async function saveBrochure(event, original) {
+  async function saveBrochure(event, original, token = state.viewToken) {
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(form);
@@ -624,24 +785,24 @@
       throw error;
     }
     if (newCoverPath && original?.cover_path) await removeObjects('brochure-covers', [original.cover_path]);
-    showNotice('Brochure saved.');
-    await open();
+    if (!isCurrentView(token)) return;
+    refreshList(token, 'Brochure saved.');
   }
 
-  async function openEditor(id = null) {
+  function renderEditor(id = null, token = state.viewToken) {
+    if (!isCurrentView(token)) return;
     const original = id ? state.rows.find(row => row.id === id) : null;
     if (id && !original) throw new Error('That brochure could not be found. Reload and try again.');
     const listingOptions = state.listings.map(listing =>
       `<option value="${escapeHtml(listing.id)}"${listing.id === original?.listing_id ? ' selected' : ''}>${escapeHtml(listing.title)}${listing.status !== 'published' ? ' (draft)' : ''}</option>`
     ).join('');
-    $('#view-title').textContent = original ? 'Edit brochure' : 'Upload brochure';
     $('#view').innerHTML = `<form id="brochure-editor-form" class="listing-editor">
       <section class="panel"><div class="panel-header"><div><h2>${original ? 'Edit brochure details' : 'Add brochure details'}</h2><p class="muted">New brochures remain drafts until published.</p></div><span class="badge">${escapeHtml(original?.status || 'draft')}</span></div>
       <div class="form-grid">
         <div class="field"><label>Title<input name="title" required maxlength="200" value="${escapeHtml(original?.title || '')}"></label></div>
         <div class="field"><label>Unique URL slug<input name="slug" required maxlength="100" value="${escapeHtml(original?.slug || '')}"></label></div>
         ${original ? '' : '<div class="field wide"><label>PDF file<input name="pdf" type="file" accept=".pdf,application/pdf" required></label><small>PDF only, up to 25 MB. Uploads use random storage filenames.</small></div>'}
-        ${original ? `<div class="field wide brochure-file-details"><strong>Current PDF</strong><span>${escapeHtml(original.file_name || 'Brochure.pdf')} · ${formatSize(original.file_size)} · ${escapeHtml(original.page_count || '—')} pages</span><a href="${escapeHtml(storageUrl('brochures', original.file_path))}" target="_blank" rel="noopener noreferrer">Download current PDF</a></div>` : ''}
+        ${original ? `<div class="field wide brochure-file-details"><strong>Current PDF</strong><span>${escapeHtml(original.file_name || 'Brochure.pdf')} · ${formatSize(original.file_size)} · ${escapeHtml(original.page_count || '—')} pages</span><button class="button button-outline" type="button" data-action="download-current" data-id="${escapeHtml(original.id)}">Download current PDF</button></div>` : ''}
         <div class="field wide"><label>Description<textarea name="description" maxlength="4000">${escapeHtml(original?.description || '')}</textarea></label></div>
         <div class="field"><label>Category<select name="category">${categoryOptions(original?.category || 'Other')}</select></label></div>
         <div class="field"><label>Search linked properties<input id="brochure-listing-search" type="search" placeholder="Search property names" autocomplete="off"></label><label>Linked property (optional)<select name="listing_id"><option value="">No linked property</option>${listingOptions}</select></label><small>Only published properties appear publicly.</small></div>
@@ -678,14 +839,14 @@
     form.addEventListener('submit', event => {
       const button = form.querySelector('[type="submit"]');
       button.disabled = true;
-      saveBrochure(event, original).catch(error => {
-        showNotice(error.message || 'The brochure could not be saved.', 'error');
+      saveBrochure(event, original, token).catch(error => {
+        if (isCurrentView(token)) showNotice(error.message || 'The brochure could not be saved.', 'error');
         button.disabled = false;
       });
     });
   }
 
-  async function replaceFile(id, file) {
+  async function replaceFile(id, file, token = state.viewToken) {
     const original = state.rows.find(row => row.id === id);
     if (!original) throw new Error('That brochure could not be found.');
     await validatePdf(file);
@@ -721,38 +882,108 @@
     }
     await removeObjects('brochures', [original.file_path]);
     if (original.cover_path) await removeObjects('brochure-covers', [original.cover_path]);
-    showNotice('The PDF was replaced. Its slug and other brochure details were kept.');
-    await open();
+    if (!isCurrentView(token)) return;
+    refreshList(token, 'The PDF was replaced. Its slug and other brochure details were kept.');
   }
 
-  async function toggleStatus(id, status) {
+  async function toggleStatus(id, status, token = state.viewToken) {
     await rest('/rest/v1/brochures', {
       method: 'PATCH',
       query: new URLSearchParams({ id: `eq.${id}` }),
       body: { status },
       headers: { Prefer: 'return=minimal' }
     });
-    await open();
+    refreshList(token);
   }
 
-  async function deleteBrochure(id) {
+  async function openPdf(id, download = false) {
     const row = state.rows.find(item => item.id === id);
     if (!row) throw new Error('That brochure could not be found.');
-    await rest('/rest/v1/brochures', {
-      method: 'DELETE',
-      query: new URLSearchParams({ id: `eq.${id}` }),
-      headers: { Prefer: 'return=minimal' }
-    });
-    await removeObjects('brochures', [row.file_path]);
-    if (row.cover_path) await removeObjects('brochure-covers', [row.cover_path]);
-    showNotice('Brochure and stored files deleted.');
-    await open();
+    const popup = window.open('about:blank', '_blank');
+    try {
+      const url = await signedStorageUrl('brochures', row.file_path, download ? row.file_name : null);
+      if (popup) popup.location.href = url;
+      else window.location.assign(url);
+    } catch (error) {
+      popup?.close();
+      throw error;
+    }
   }
 
-  async function bulkAction(action) {
+  async function deleteBrochureRecord(row) {
+    const deleted = await rest('/rest/v1/brochures', {
+      method: 'DELETE',
+      query: new URLSearchParams({ id: `eq.${row.id}` }),
+      headers: { Prefer: 'return=representation' }
+    });
+    if (!Array.isArray(deleted) || !deleted.some(item => item.id === row.id)) {
+      throw new Error('The brochure record could not be deleted.');
+    }
+    try {
+      await removeObjects('brochures', [row.file_path]);
+    } catch (error) {
+      try {
+        await rest('/rest/v1/brochures', {
+          method: 'POST',
+          body: row,
+          headers: { Prefer: 'return=minimal' }
+        });
+      } catch (restoreError) {
+        error.message = `${error.message} The brochure row could not be restored: ${restoreError.message}`;
+      }
+      throw error;
+    }
+    if (row.cover_path) {
+      try {
+        await removeObjects('brochure-covers', [row.cover_path]);
+      } catch (error) {
+        return `The PDF and record were deleted, but the cover could not be removed: ${error.message}`;
+      }
+    }
+    return '';
+  }
+
+  function removeBrochureFromState(row) {
+    state.rows = state.rows.filter(item => item.id !== row.id);
+    state.selected.delete(row.id);
+    state.duplicateSignatures = new Set(state.rows.map(item =>
+      `${Number(item.file_size) || 0}:${sanitizeFileName(item.file_name).toLocaleLowerCase()}`
+    ));
+  }
+
+  async function deleteBrochure(id, button, token = state.viewToken) {
+    const row = state.rows.find(item => item.id === id);
+    if (!row) throw new Error('That brochure could not be found.');
+    const originalText = button?.textContent || '';
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Deleting...';
+      button.setAttribute('aria-busy', 'true');
+    }
+    try {
+      const cleanupWarning = await deleteBrochureRecord(row);
+      removeBrochureFromState(row);
+      if (isCurrentView(token)) {
+        void renderRows(token);
+        showNotice(cleanupWarning || 'Brochure deleted.', cleanupWarning ? 'error' : 'success');
+      }
+      return true;
+    } catch (error) {
+      if (button) {
+        button.disabled = false;
+        button.textContent = originalText;
+        button.removeAttribute('aria-busy');
+      }
+      throw error;
+    }
+  }
+
+  async function bulkAction(action, token = state.viewToken) {
     const ids = [...state.selected];
+    let deletionWarning = '';
     if (!ids.length) throw new Error('Select at least one brochure first.');
     if (action === 'bulk-delete' && !await confirmAction(`Delete ${ids.length} brochures and their files? This cannot be undone.`)) return;
+    if (!isCurrentView(token)) return;
     if (action === 'bulk-publish' || action === 'bulk-unpublish') {
       const query = new URLSearchParams({ id: `in.(${ids.join(',')})` });
       await rest('/rest/v1/brochures', {
@@ -769,18 +1000,30 @@
       });
     } else if (action === 'bulk-delete') {
       const rows = state.rows.filter(row => state.selected.has(row.id));
-      await rest('/rest/v1/brochures', {
-        method: 'DELETE', query: new URLSearchParams({ id: `in.(${ids.join(',')})` }),
-        headers: { Prefer: 'return=minimal' }
-      });
-      await Promise.all([
-        removeObjects('brochures', rows.map(row => row.file_path)),
-        removeObjects('brochure-covers', rows.map(row => row.cover_path))
-      ]);
+      let deletedCount = 0;
+      const cleanupWarnings = [];
+      try {
+        for (const row of rows) {
+          const warning = await deleteBrochureRecord(row);
+          removeBrochureFromState(row);
+          deletedCount += 1;
+          if (warning) cleanupWarnings.push(warning);
+        }
+      } catch (error) {
+        if (deletedCount) error.message = `${deletedCount} brochure(s) deleted. ${error.message}`;
+        if (isCurrentView(token)) void renderRows(token);
+        throw error;
+      }
+      deletionWarning = cleanupWarnings.join(' ');
     }
     state.selected.clear();
-    showNotice('Bulk action completed.');
-    await open();
+    if (!isCurrentView(token)) return;
+    if (action !== 'bulk-delete') {
+      refreshList(token, 'Bulk action completed.');
+    } else {
+      void renderRows(token);
+      showNotice(deletionWarning || 'Selected brochures and their files deleted.', deletionWarning ? 'error' : 'success');
+    }
   }
 
   function renderUploadSection() {
@@ -799,7 +1042,7 @@
     </dialog>`;
   }
 
-  function wireUpload() {
+  function wireUpload(token) {
     const drop = $('#brochure-upload-drop');
     const input = $('#brochure-upload-files');
     $('#brochure-choose-files').addEventListener('click', () => input.click());
@@ -808,7 +1051,11 @@
       addFiles([...input.files]);
       input.value = '';
     });
-    void maxPdfBytes.then(limit => { $('#brochure-upload-limit').textContent = formatSize(limit); });
+    void maxPdfBytes.then(limit => {
+      if (isCurrentView(token) && $('#brochure-upload-limit')) {
+        $('#brochure-upload-limit').textContent = formatSize(limit);
+      }
+    });
     drop.addEventListener('dragover', event => {
       event.preventDefault();
       drop.classList.add('dragging');
@@ -819,15 +1066,17 @@
       drop.classList.remove('dragging');
       addFiles([...event.dataTransfer.files]);
     });
-    $('#brochure-upload-queue').addEventListener('click', event => {
+    $('#brochure-upload-queue').addEventListener('click', async event => {
+      if (!isCurrentView(token)) return;
       const target = event.target instanceof Element ? event.target : null;
       const cancel = target?.closest('[data-queue-cancel]');
       const retry = target?.closest('[data-queue-retry]');
+      const remove = target?.closest('[data-queue-delete]');
       if (cancel) {
         const item = state.queue.find(row => row.id === cancel.dataset.queueCancel);
         if (item?.controller) {
           item.controller.abort();
-        } else if (item && ['queued', 'retry'].includes(item.status)) {
+        } else if (item && item.status === 'queued') {
           item.status = 'cancelled';
           item.statusText = 'Cancelled';
           item.error = 'Upload cancelled.';
@@ -840,14 +1089,137 @@
           item.status = 'queued';
           item.error = '';
           renderQueue();
+          void processQueue();
         }
+      }
+      if (remove) {
+        const item = state.queue.find(row => row.id === remove.dataset.queueDelete);
+        const row = item && state.rows.find(record => record.id === item.createdId);
+        if (!item || !row) return;
+        if (!await confirmAction(`Delete "${row.title}"? This permanently removes the PDF and cannot be undone.`)) return;
+        if (!isCurrentView(token)) return;
+        try {
+          await deleteBrochure(row.id, remove, token);
+          item.status = 'deleted';
+          item.statusText = 'Deleted';
+          item.createdId = null;
+          renderQueue(token);
+        } catch (error) {
+          if (isCurrentView(token)) showNotice(error.message || 'The uploaded brochure could not be deleted.', 'error');
+        }
+      }
+    });
+    $('#brochure-upload-queue').addEventListener('input', event => {
+      const target = event.target;
+      const item = state.queue.find(row => row.id === (target.dataset.queueTitle || target.dataset.queueCategory));
+      if (!item) return;
+      if (target.matches('[data-queue-title]')) item.title = target.value;
+      if (target.matches('[data-queue-category]')) item.category = target.value;
+    });
+    $('#brochure-publish-uploaded').addEventListener('click', async () => {
+      if (!isCurrentView(token)) return;
+      const ids = state.queue.filter(item => item.status === 'done' && item.createdId).map(item => item.createdId);
+      if (!ids.length) return;
+      try {
+        await rest('/rest/v1/brochures', {
+          method: 'PATCH',
+          query: new URLSearchParams({ id: `in.(${ids.join(',')})` }),
+          body: { status: 'published' },
+          headers: { Prefer: 'return=minimal' }
+        });
+        if (!isCurrentView(token)) return;
+        const publishedIds = new Set(ids);
+        state.queue.forEach(item => {
+          if (!publishedIds.has(item.createdId)) return;
+          item.createdId = null;
+          item.statusText = 'Published';
+        });
+        renderQueue(token);
+        refreshList(token, `${ids.length} brochure${ids.length === 1 ? '' : 's'} published.`);
+      } catch (error) {
+        if (isCurrentView(token)) showNotice(error.message || 'The uploaded brochures could not be published.', 'error');
       }
     });
   }
 
-  function renderList() {
-    $('#view-title').textContent = 'Brochures';
-    $('#view').innerHTML = `<section class="brochure-page-heading"><div><p class="muted">Manage brochures available to website visitors.</p></div><button class="button button-primary" type="button" data-action="open-upload">Upload brochures</button></section>${renderUploadSection()}<section class="panel">
+  function bindViewActions() {
+    if (state.actionsBound) return;
+    state.mountController = new AbortController();
+    const { signal } = state.mountController;
+    const view = $('#view');
+
+    view.addEventListener('click', async event => {
+      if (!isCurrentView()) return;
+      const token = state.viewToken;
+      const target = event.target instanceof Element ? event.target : null;
+      const button = target?.closest('[data-action]');
+      if (!button) return;
+      try {
+        const action = button.dataset.action;
+        const id = button.dataset.id;
+        if (action === 'close-upload') return $('#brochure-upload-modal').close();
+        if (action === 'open-upload') return $('#brochure-upload-modal').showModal();
+        if (action === 'brochure-new') {
+          return state.router.navigate('brochure-create', nextToken => renderEditor(null, nextToken));
+        }
+        if (action === 'edit') {
+          return state.router.navigate('brochure-edit', nextToken => renderEditor(id, nextToken));
+        }
+        if (action === 'back') return state.router.navigate('brochures');
+        if (action === 'download-file' || action === 'download-current') {
+          return await openPdf(id, true);
+        }
+        if (action === 'page') {
+          state.page = Number(button.dataset.page);
+          return renderRows(token);
+        }
+        if (action === 'toggle-status') {
+          const row = state.rows.find(item => item.id === id);
+          return await toggleStatus(id, row.status === 'published' ? 'draft' : 'published', token);
+        }
+        if (action === 'delete') {
+          const row = state.rows.find(item => item.id === id);
+          if (!row) throw new Error('That brochure could not be found.');
+          if (!await confirmAction(`Delete "${row.title}"? This permanently removes the PDF and cannot be undone.`)) return;
+          if (!isCurrentView(token)) return;
+          return await deleteBrochure(id, button, token);
+        }
+        if (action === 'replace') return $(`[data-replace-input="${CSS.escape(id)}"]`).click();
+        if (action.startsWith('bulk-')) return await bulkAction(action, token);
+      } catch (error) {
+        if (isCurrentView(token)) showNotice(error.message || 'The brochure action could not be completed.', 'error');
+      }
+    }, { signal });
+    view.addEventListener('change', async event => {
+      if (!isCurrentView()) return;
+      const token = state.viewToken;
+      const target = event.target;
+      if (target.matches('[data-select-brochure]')) {
+        if (target.checked) state.selected.add(target.dataset.selectBrochure);
+        else state.selected.delete(target.dataset.selectBrochure);
+      }
+      if (target.matches('[data-select-all]')) {
+        $('#brochure-admin-rows').querySelectorAll('[data-select-brochure]').forEach(input => {
+          input.checked = target.checked;
+          if (target.checked) state.selected.add(input.dataset.selectBrochure);
+          else state.selected.delete(input.dataset.selectBrochure);
+        });
+      }
+      if (target.matches('[data-replace-input]') && target.files[0]) {
+        const id = target.dataset.replaceInput;
+        const file = target.files[0];
+        target.value = '';
+        try { await replaceFile(id, file, token); } catch (error) {
+          if (isCurrentView(token)) showNotice(error.message || 'The PDF could not be replaced.', 'error');
+        }
+      }
+    }, { signal });
+    state.actionsBound = true;
+  }
+
+  function renderList(token = state.viewToken) {
+    if (!isCurrentView(token)) return;
+    $('#view').innerHTML = `<section class="brochure-page-heading"><div><p class="muted">Manage brochures available to website visitors.</p></div><div class="button-row"><button class="button button-primary" type="button" data-action="brochure-new">Upload brochures</button><button class="button button-outline" type="button" data-action="open-upload">Batch upload</button></div></section>${renderUploadSection()}<section class="panel">
       <div class="panel-header"><div><h2>Brochure library</h2><p class="muted">Draft brochures are visible only to authorized administrators.</p></div></div>
       <div class="toolbar listing-toolbar"><input id="brochure-search" type="search" placeholder="Search title, slug or filename" aria-label="Search brochures" value="${escapeHtml(state.search)}">
       <label>Status<select id="brochure-status"><option value="all">All statuses</option><option value="published">Published</option><option value="draft">Drafts</option></select></label>
@@ -860,7 +1232,7 @@
     $('#brochure-status').value = state.status;
     $('#brochure-category').value = state.category;
     $('#brochure-sort').value = state.sort;
-    wireUpload();
+    wireUpload(token);
     $('#brochure-search').addEventListener('input', event => {
       state.search = event.target.value.trim();
       state.page = 1;
@@ -881,64 +1253,9 @@
       state.page = 1;
       renderRows();
     });
-    if (!state.actionsBound) {
-      state.actionsBound = true;
-      $('#view').addEventListener('click', async event => {
-      const target = event.target instanceof Element ? event.target : null;
-      const button = target?.closest('[data-action]');
-      if (!button) return;
-      try {
-        const action = button.dataset.action;
-        const id = button.dataset.id;
-        if (action === 'close-upload') return $('#brochure-upload-modal').close();
-        if (action === 'open-upload') return $('#brochure-upload-modal').showModal();
-        if (action === 'new') return await openEditor();
-        if (action === 'edit') return await openEditor(id);
-        if (action === 'back') return await open();
-        if (action === 'page') {
-          state.page = Number(button.dataset.page);
-          renderRows();
-          return;
-        }
-        if (action === 'toggle-status') {
-          const row = state.rows.find(item => item.id === id);
-          return await toggleStatus(id, row.status === 'published' ? 'draft' : 'published');
-        }
-        if (action === 'delete') {
-          if (!await confirmAction('Delete this brochure and its stored PDF and cover? This cannot be undone.')) return;
-          return await deleteBrochure(id);
-        }
-        if (action === 'replace') return $(`[data-replace-input="${CSS.escape(id)}"]`).click();
-        if (action.startsWith('bulk-')) return await bulkAction(action);
-      } catch (error) {
-        showNotice(error.message || 'The brochure action could not be completed.', 'error');
-      }
-      });
-      $('#view').addEventListener('change', async event => {
-      const target = event.target;
-      if (target.matches('[data-select-brochure]')) {
-        if (target.checked) state.selected.add(target.dataset.selectBrochure);
-        else state.selected.delete(target.dataset.selectBrochure);
-      }
-      if (target.matches('[data-select-all]')) {
-        $('#brochure-admin-rows').querySelectorAll('[data-select-brochure]').forEach(input => {
-          input.checked = target.checked;
-          if (target.checked) state.selected.add(input.dataset.selectBrochure);
-          else state.selected.delete(input.dataset.selectBrochure);
-        });
-      }
-      if (target.matches('[data-replace-input]') && target.files[0]) {
-        const id = target.dataset.replaceInput;
-        const file = target.files[0];
-        target.value = '';
-        try { await replaceFile(id, file); } catch (error) {
-          showNotice(error.message || 'The PDF could not be replaced.', 'error');
-        }
-      }
-    });
-    }
-    renderRows();
-    renderQueue();
+    bindViewActions();
+    void renderRows(token);
+    renderQueue(token);
   }
 
   async function verifyAdmin() {
@@ -950,43 +1267,26 @@
     if (authorizationError) throw authorizationError;
     if (authorized !== true) throw new Error('This Google account is not authorized to manage brochures.');
     state.session = sessionData.session;
-    await refreshCsrfToken();
   }
 
-  async function refreshCsrfToken() {
-    const { data: sessionData, error: sessionError } = await window.ISHSupabase.getClient().auth.getSession();
-    if (sessionError) throw sessionError;
-    if (!sessionData.session) throw new Error('Your Google administrator session has expired. Sign in again.');
-    state.session = sessionData.session;
-    const csrfResponse = await fetch(apiUrl('/functions/v1/brochure-upload', new URLSearchParams({ csrf: '1' })), {
-      headers: {
-        apikey: config().anonKey,
-        Authorization: `Bearer ${state.session.access_token}`
-      },
-      cache: 'no-store'
-    });
-    const csrfData = await csrfResponse.json();
-    if (!csrfResponse.ok || typeof csrfData.token !== 'string') {
-      throw new Error(csrfData.error || 'The secure brochure upload service is unavailable.');
-    }
-    state.csrfToken = csrfData.token;
-  }
-
-  async function open() {
-    state.opened = true;
-    setActiveNavigation();
+  async function open(token = state.viewToken, router = state.router) {
+    if (router) setView(token, router);
+    if (!isCurrentView(token)) return;
+    bindViewActions();
     $('#view').innerHTML = '<section class="panel" aria-label="Loading brochures"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></section>';
     try {
       await verifyAdmin();
-      await Promise.all([loadBrochures(), loadListings()]);
-      setActiveNavigation();
-      renderList();
+      if (!isCurrentView(token)) return;
+      await Promise.all([loadBrochures(token), loadListings(token)]);
+      if (!isCurrentView(token)) return;
+      renderList(token);
     } catch (error) {
+      if (!isCurrentView(token)) return;
       $('#view').innerHTML = '<section class="panel"><h2>Brochures could not be loaded</h2><p class="muted">Check the Supabase connection and your administrator permissions, then try again.</p><button class="button button-outline" type="button" data-reload-brochures>Retry</button></section>';
-      $('#view').querySelector('[data-reload-brochures]').addEventListener('click', () => void open());
+      $('#view').querySelector('[data-reload-brochures]').addEventListener('click', () => state.router.navigate('brochures'));
       showNotice(error.message || 'Brochures are temporarily unavailable.', 'error');
     }
   }
 
-  window.BrochuresAdmin = { open };
+  window.BrochuresAdmin = { open, setView, unmount };
 }());

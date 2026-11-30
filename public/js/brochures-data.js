@@ -6,6 +6,7 @@
     'file_path', 'file_name', 'file_size', 'page_count', 'cover_path',
     'is_featured', 'sort_order', 'status', 'download_count', 'created_at'
   ].join(',');
+  const signedUrlCache = new Map();
 
   function getConfig() {
     const config = window.ISH_SUPABASE_CONFIG;
@@ -26,11 +27,30 @@
     return String(value || '').split('/').map(encodeURIComponent).join('/');
   }
 
-  function publicFileUrl(bucket, path, downloadName) {
-    const config = getConfig();
-    const url = new URL(`/storage/v1/object/public/${bucket}/${encodeStoragePath(path)}`, config.url);
+  function withDownloadName(signedUrl, downloadName) {
+    const url = new URL(signedUrl);
     if (downloadName) url.searchParams.set('download', downloadName);
     return url.href;
+  }
+
+  async function signedFileUrl(bucket, path) {
+    const config = getConfig();
+    const cacheKey = `${bucket}:${path}`;
+    const cached = signedUrlCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() + 30000) return cached.url;
+    const response = await fetch(`${config.url}/storage/v1/object/sign/${bucket}/${encodeStoragePath(path)}`, {
+      method: 'POST',
+      headers: { apikey: config.anonKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresIn: 3600 }),
+      cache: 'no-store'
+    });
+    const data = await response.json();
+    if (!response.ok || typeof data.signedURL !== 'string') {
+      throw new Error('The published brochure file is temporarily unavailable.');
+    }
+    const url = new URL(data.signedURL, config.url).href;
+    signedUrlCache.set(cacheKey, { url, expiresAt: Date.now() + 3600 * 1000 });
+    return url;
   }
 
   async function getPublishedBrochures() {
@@ -112,8 +132,10 @@
     if (companyLink) {
       getFeaturedCompanyProfile().then(brochure => {
         if (!brochure) return;
-        companyLink.href = publicFileUrl('brochures', brochure.file_path, brochure.file_name);
-        companyLink.hidden = false;
+        return signedFileUrl('brochures', brochure.file_path).then(url => {
+          companyLink.href = withDownloadName(url, brochure.file_name);
+          companyLink.hidden = false;
+        });
       }).catch(() => {
         companyLink.hidden = true;
       });
@@ -124,8 +146,10 @@
     if (propertyLink && propertyId) {
       getListingBrochure(propertyId).then(brochure => {
         if (!brochure) return;
-        propertyLink.href = publicFileUrl('brochures', brochure.file_path, brochure.file_name);
-        propertyLink.hidden = false;
+        return signedFileUrl('brochures', brochure.file_path).then(url => {
+          propertyLink.href = withDownloadName(url, brochure.file_name);
+          propertyLink.hidden = false;
+        });
       }).catch(() => {
         propertyLink.hidden = true;
       });
@@ -143,7 +167,8 @@
     getPublishedBrochures,
     getFeaturedCompanyProfile,
     getListingBrochure,
-    publicFileUrl,
+    signedFileUrl,
+    withDownloadName,
     incrementDownload
   };
 }());

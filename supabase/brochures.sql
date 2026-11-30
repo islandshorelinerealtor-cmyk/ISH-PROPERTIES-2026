@@ -208,30 +208,57 @@ revoke all on function public.increment_brochure_download(uuid) from public;
 grant execute on function public.increment_brochure_download(uuid) to anon, authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('brochures', 'brochures', true, 26214400, array['application/pdf'])
+values ('brochures', 'brochures', false, 26214400, array['application/pdf'])
 on conflict (id) do update
 set public = excluded.public,
     file_size_limit = excluded.file_size_limit,
     allowed_mime_types = excluded.allowed_mime_types;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('brochure-covers', 'brochure-covers', true, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
+values ('brochure-covers', 'brochure-covers', false, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do update
 set public = excluded.public,
     file_size_limit = excluded.file_size_limit,
     allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists brochures_storage_public_read on storage.objects;
-create policy brochures_storage_public_read
+drop policy if exists brochures_storage_published_read on storage.objects;
+create policy brochures_storage_published_read
 on storage.objects for select
 to anon, authenticated
-using (bucket_id in ('brochures', 'brochure-covers'));
+using (
+  bucket_id = 'brochures'
+  and exists (
+    select 1 from public.brochures
+    where public.brochures.file_path = storage.objects.name
+      and public.brochures.status = 'published'
+  )
+);
+
+drop policy if exists brochures_covers_published_read on storage.objects;
+create policy brochures_covers_published_read
+on storage.objects for select
+to anon, authenticated
+using (
+  bucket_id = 'brochure-covers'
+  and exists (
+    select 1 from public.brochures
+    where public.brochures.cover_path = storage.objects.name
+      and public.brochures.status = 'published'
+  )
+);
+
+drop policy if exists brochures_storage_admin_read on storage.objects;
+create policy brochures_storage_admin_read
+on storage.objects for select
+to authenticated
+using (bucket_id in ('brochures', 'brochure-covers') and public.is_admin());
 
 drop policy if exists brochures_storage_admin_insert on storage.objects;
 create policy brochures_storage_admin_insert
 on storage.objects for insert
 to authenticated
-with check (bucket_id = 'brochure-covers' and public.is_admin());
+with check (bucket_id in ('brochures', 'brochure-covers') and public.is_admin());
 
 drop policy if exists brochures_storage_admin_update on storage.objects;
 create policy brochures_storage_admin_update

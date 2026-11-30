@@ -5,6 +5,10 @@
   const PRICE_STEPS = [50000, 75000, 100000, 125000, 150000, 175000, 200000, 300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000, 1250000, 1500000, 1750000, 2000000, 2500000, 3000000, 5000000, 10000000];
   const MAX_PRICE_STEPS = [...PRICE_STEPS.slice(1), 20000000];
   const LAGOS = [6.4474, 3.4203];
+  const hasCoordinates = item => item.lat != null && item.lng != null &&
+    String(item.lat).trim() !== '' && String(item.lng).trim() !== '' &&
+    Number.isFinite(Number(item.lat)) && Number(item.lat) >= -90 && Number(item.lat) <= 90 &&
+    Number.isFinite(Number(item.lng)) && Number(item.lng) >= -180 && Number(item.lng) <= 180;
   const app = document.getElementById('ish-listing-app');
   if (!app) return;
 
@@ -192,7 +196,7 @@
     initMap();
     markers.forEach(marker => marker.remove());
     markers = new Map();
-    const located = listings.filter(item => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)));
+    const located = listings.filter(hasCoordinates);
     const bounds = [];
     located.forEach(item => {
       const marker = window.L.marker([Number(item.lat), Number(item.lng)]).addTo(map);

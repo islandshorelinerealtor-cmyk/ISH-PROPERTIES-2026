@@ -198,6 +198,9 @@ function copyAdminSite() {
   const leafletDirectory = path.join(root, 'node_modules', 'leaflet', 'dist');
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.css'), path.join(outputDirectory, 'assets', 'css', 'leaflet.css'));
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.js'), path.join(outputDirectory, 'assets', 'js', 'leaflet.js'));
+  const tusDirectory = path.join(root, 'node_modules', 'tus-js-client', 'dist');
+  fs.copyFileSync(path.join(tusDirectory, 'tus.min.js'), path.join(outputDirectory, 'assets', 'js', 'tus.min.js'));
+  fs.copyFileSync(path.join(root, 'node_modules', 'tus-js-client', 'LICENSE'), path.join(outputDirectory, 'assets', 'js', 'tus-js-client.LICENSE'));
   copyDirectory(path.join(leafletDirectory, 'images'), path.join(outputDirectory, 'assets', 'css', 'images'));
   copyDirectory(path.join(leafletDirectory, 'images'), path.join(outputDirectory, 'assets', 'js', 'images'));
 }

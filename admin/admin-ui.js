@@ -93,7 +93,7 @@
   desktopViewport.addEventListener?.('change', event => {
     if (event.matches) closeMenu(false);
   });
-  if (viewTitle) {
+  if (viewTitle && !window.SupabaseDashboardRouter) {
     updateHeader();
     new MutationObserver(updateHeader).observe(viewTitle, { childList: true, characterData: true, subtree: true });
   }
