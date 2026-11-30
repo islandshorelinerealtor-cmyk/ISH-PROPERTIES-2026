@@ -204,7 +204,8 @@
         showAuthState(
           'Account not authorized',
           'This Google account is not authorized.',
-          true
+          true,
+          'E-NOT-AUTHORIZED'
         );
         return;
       }

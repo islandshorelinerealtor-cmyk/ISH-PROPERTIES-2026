@@ -180,7 +180,13 @@ function copyAdminSite() {
   fs.rmSync(adminOutputDirectory, { recursive: true, force: true });
   fs.mkdirSync(adminOutputDirectory, { recursive: true });
   for (const file of ['login.html', 'dashboard.html', 'admin.css', 'admin-ui.js', 'supabase-login.js', 'supabase-dashboard.js', 'brochures-admin.js']) {
-    fs.copyFileSync(path.join(adminDirectory, file), path.join(adminOutputDirectory, file));
+    const sourcePath = path.join(adminDirectory, file);
+    const destinationPath = path.join(adminOutputDirectory, file);
+    if (/\.html$/i.test(file)) {
+      fs.writeFileSync(destinationPath, rewriteHtml(fs.readFileSync(sourcePath, 'utf8')));
+    } else {
+      fs.copyFileSync(sourcePath, destinationPath);
+    }
   }
   const pdfjsDirectory = path.join(root, 'node_modules', 'pdfjs-dist', 'build');
   const pdfjsOutputDirectory = path.join(adminOutputDirectory, 'pdfjs');
@@ -331,6 +337,18 @@ function resolvePublishedReference(outputPath, value) {
   return path.resolve(outputPath, localPath || 'index.html');
 }
 
+function containsServiceRoleJwt(value) {
+  const tokens = String(value).match(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g) || [];
+  return tokens.some(token => {
+    try {
+      const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+      return payload.role === 'service_role';
+    } catch {
+      return false;
+    }
+  });
+}
+
 function validateSupabaseConfig(config) {
   if (!config || typeof config.url !== 'string' ||
       !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url) ||
@@ -341,7 +359,8 @@ function validateSupabaseConfig(config) {
       /YOUR_|placeholder/i.test(config.anonKey)) {
     throw new Error('Invalid Supabase publishable key in public/config.js. Set anonKey to the project publishable (or legacy anon/public) key.');
   }
-  if (/sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config.anonKey)) {
+  if (/sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config.anonKey) ||
+      containsServiceRoleJwt(config.anonKey)) {
     throw new Error('public/config.js must contain only a Supabase publishable (or legacy anon/public) key, never a secret, service_role, or private key.');
   }
   return { url: config.url, anonKey: config.anonKey };
@@ -392,7 +411,7 @@ function auditPublishedSite(directory = outputDirectory) {
       }
       if (!textExtensions.has(path.extname(entry.name).toLowerCase())) continue;
       const contents = fs.readFileSync(currentPath, 'utf8');
-      if (secretPatterns.some(pattern => pattern.test(contents))) {
+      if (secretPatterns.some(pattern => pattern.test(contents)) || containsServiceRoleJwt(contents)) {
         errors.push(`${path.relative(directory, currentPath)} contains a server secret`);
       }
     }
@@ -424,6 +443,50 @@ function auditPublishedSite(directory = outputDirectory) {
       errors.push(`${path.relative(directory, fromFile)} -> ${value}`);
     }
   }
+
+  function checkHtmlAssetReferences(currentDirectory) {
+    if (!fs.existsSync(currentDirectory)) return;
+    for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
+      const currentPath = path.join(currentDirectory, entry.name);
+      if (entry.isDirectory()) {
+        checkHtmlAssetReferences(currentPath);
+        continue;
+      }
+      if (!entry.isFile() || !/\.html?$/i.test(entry.name)) continue;
+
+      const html = fs.readFileSync(currentPath, 'utf8');
+      for (const tag of html.matchAll(/<(script|link|img)\b((?:"[^"]*"|'[^']*'|[^>'"])*?)>/gi)) {
+        const tagName = tag[1].toLowerCase();
+        const attributeName = tagName === 'link' ? 'href' : 'src';
+        const attributes = tag[2];
+        const attributePattern = /([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+        for (const attribute of attributes.matchAll(attributePattern)) {
+          if (attribute[1].toLowerCase() !== attributeName) continue;
+          const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? '';
+          if (!value || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) continue;
+
+          const { pathname } = splitSuffix(value);
+          if (!pathname) continue;
+          let decodedPath;
+          try {
+            decodedPath = decodeURIComponent(pathname);
+          } catch {
+            errors.push(`${path.relative(directory, currentPath)} -> ${value}`);
+            continue;
+          }
+          const target = decodedPath.startsWith('/')
+            ? path.resolve(directory, decodedPath.replace(/^[/\\]+/, ''))
+            : path.resolve(path.dirname(currentPath), decodedPath);
+          const relativeTarget = path.relative(directory, target);
+          if ((relativeTarget.startsWith(`..${path.sep}`) || relativeTarget === '..' || path.isAbsolute(relativeTarget)) ||
+              !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+            errors.push(`${path.relative(directory, currentPath)} -> ${value}`);
+          }
+        }
+      }
+    }
+  }
+  checkHtmlAssetReferences(directory);
 
   for (const htmlFile of htmlFiles) {
     if (!fs.existsSync(htmlFile)) {

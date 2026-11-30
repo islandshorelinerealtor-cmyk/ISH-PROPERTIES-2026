@@ -12,7 +12,7 @@
     if (/provider[^.]*?(?:not enabled|disabled|unsupported)|unsupported provider/.test(message)) {
       return 'E-PROVIDER';
     }
-    if (/failed to fetch|network|fetch failed|upstream|server error|temporarily unavailable/.test(message) ||
+    if (/failed to fetch|network|fetch failed|upstream|server error|temporarily unavailable|paused|project is inactive|project not active/.test(message) ||
         Number(error && error.status) >= 500) {
       return 'E-NETWORK';
     }

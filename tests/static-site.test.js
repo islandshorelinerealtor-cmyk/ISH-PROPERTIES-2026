@@ -70,6 +70,12 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'property.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'brochures.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'login.html')), true);
+  const adminLogin = fs.readFileSync(path.join(output, 'admin-api', 'login.html'), 'utf8');
+  const adminDashboard = fs.readFileSync(path.join(output, 'admin-api', 'dashboard.html'), 'utf8');
+  assert.match(adminLogin, /src="\/assets\/js\/supabase-client\.js"/);
+  assert.match(adminDashboard, /src="\/assets\/js\/supabase-client\.js"/);
+  assert.doesNotMatch(adminLogin, /src="\/js\/supabase-client\.js"/);
+  assert.doesNotMatch(adminDashboard, /src="\/js\/supabase-client\.js"/);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'supabase-dashboard.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.min.mjs')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.worker.min.mjs')), true);
@@ -114,6 +120,18 @@ test('Cloudflare build rejects missing and placeholder Supabase configuration', 
     }),
     /never a secret, service_role, or private key/
   );
+  const serviceRoleJwt = [
+    Buffer.from('{"alg":"none"}').toString('base64url'),
+    Buffer.from('{"role":"service_role"}').toString('base64url'),
+    'fake-signature'
+  ].join('.');
+  assert.throws(
+    () => validateSupabaseConfig({
+      url: 'https://project-ref.supabase.co',
+      anonKey: serviceRoleJwt
+    }),
+    /never a secret, service_role, or private key/
+  );
 });
 
 test('published-site audit detects secret key markers and private key material', () => {
@@ -126,8 +144,42 @@ test('published-site audit detects secret key markers and private key material',
       'fake private material',
       '-----END PRIVATE KEY-----'
     ].join('\n'));
+    const serviceRoleJwt = [
+      Buffer.from('{"alg":"none"}').toString('base64url'),
+      Buffer.from('{"role":"service_role"}').toString('base64url'),
+      'fake-signature'
+    ].join('.');
+    fs.writeFileSync(path.join(fixture, 'jwt.js'), serviceRoleJwt);
     fs.writeFileSync(path.join(fixture, '404.html'), '<!doctype html><title>Not found</title>');
-    assert.deepEqual(auditPublishedSite(fixture), ['config.js contains a server secret']);
+    assert.deepEqual(auditPublishedSite(fixture), [
+      'config.js contains a server secret',
+      'jwt.js contains a server secret'
+    ]);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('published-site audit checks local script, stylesheet, and image references in every HTML file', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-html-assets-'));
+  try {
+    fs.mkdirSync(path.join(fixture, 'admin'), { recursive: true });
+    fs.writeFileSync(path.join(fixture, '404.html'), '<!doctype html><title>Not found</title>');
+    fs.writeFileSync(path.join(fixture, 'admin', 'login.html'), [
+      '<script src="/assets/js/missing.js"></script>',
+      '<link href="/assets/css/missing.css" rel="stylesheet">',
+      '<img src="/assets/images/missing.png" alt="">',
+      '<script src="https://example.com/remote.js"></script>'
+    ].join('\n'));
+
+    assert.deepEqual(
+      new Set(auditPublishedSite(fixture)),
+      new Set([
+        'admin/login.html -> /assets/js/missing.js',
+        'admin/login.html -> /assets/css/missing.css',
+        'admin/login.html -> /assets/images/missing.png'
+      ])
+    );
   } finally {
     fs.rmSync(fixture, { recursive: true, force: true });
   }

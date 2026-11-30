@@ -109,9 +109,9 @@ The real production origin is `https://islandshoreline.org`. The Supabase projec
 ### Google Cloud OAuth client for staging
 
 - In **Authorized JavaScript origins**, add `https://ish-properties-2026.islandshorelinerealtor.workers.dev`.
-- In **Authorized redirect URIs**, add the Supabase callback using the project reference from `public/config.js`:
-  `https://<project-ref>.supabase.co/auth/v1/callback`
-  For example, if the configured URL is `https://abc123.supabase.co`, the callback is `https://abc123.supabase.co/auth/v1/callback`. This callback is not the Cloudflare dashboard URL.
+- In **Authorized redirect URIs**, add the Supabase callback for the project configured in `public/config.js`:
+  `https://abyskppbjlrhmnjofoni.supabase.co/auth/v1/callback`
+  This callback is not the Cloudflare dashboard URL.
 - In the Supabase Google provider settings, use this same Google OAuth Web client ID and secret. Keep the secret in Supabase only.
 
 The dashboard calls the `is_admin()` RPC after restoring the session. A false result signs the browser out and shows the generic message “This Google account is not authorized.” Authorization is also enforced by listing and Storage RLS, not by the dashboard UI.
