@@ -52,6 +52,7 @@ test('brochure administration verifies is_admin and validates random-name PDF up
 test('secure upload function requires an administrator session and CSRF token before validating PDF bytes', () => {
   const handler = read('supabase/functions/brochure-upload/index.ts');
   const pdfValidator = read('supabase/functions/_shared/brochure-pdf.mjs');
+  const config = read('supabase/config.toml');
   assert.match(handler, /auth\/v1\/user/);
   assert.match(handler, /rest\/v1\/rpc\/is_admin/);
   assert.match(handler, /X-CSRF-Token/);
@@ -63,6 +64,18 @@ test('secure upload function requires an administrator session and CSRF token be
   assert.match(pdfValidator, /%PDF-/);
   assert.match(pdfValidator, /Encrypted PDFs are not supported/);
   assert.match(pdfValidator, /corrupt or unreadable/);
+  assert.match(handler, /https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev/);
+  assert.match(handler, /authorization, apikey, content-type, x-client-info, x-csrf-token, x-upsert/i);
+  assert.match(handler, /if \(request\.method === 'OPTIONS'\)[\s\S]*?return origin[\s\S]*?204[\s\S]*?try \{/);
+  assert.match(config, /\[functions\.brochure-upload\]\s*verify_jwt = false/);
+});
+
+test('listing requests and render results are scoped to the currently mounted listings view', () => {
+  const dashboard = read('admin/supabase-dashboard.js');
+  assert.match(dashboard, /async function loadListings\(\) \{\s*const tbody = \$\('#listing-table-body'\);\s*if \(!tbody \|\| !tbody\.isConnected \|\| !view\.contains\(tbody\)\) return;/);
+  assert.match(dashboard, /tbody !== \$\('#listing-table-body'\) \|\| !tbody\.isConnected/);
+  assert.match(dashboard, /const searchInput = \$\('#listing-search'\);\s*if \(!searchInput \|\| !\$\(\'#listing-table-body\'\)\)/);
+  assert.match(dashboard, /console\.error\('\[ISH admin listings\] Unable to load listings\.'/);
 });
 
 test('server PDF validation accepts a real PDF and rejects invalid, empty, renamed, and oversized files', async () => {

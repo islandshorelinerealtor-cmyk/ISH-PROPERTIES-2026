@@ -79,8 +79,12 @@
   }
 
   function reportAuthError(error) {
-    const code = window.ISHSupabase.authErrorCode(error);
+    const supabase = window.ISHSupabase;
+    const code = supabase && typeof supabase.authErrorCode === 'function'
+      ? supabase.authErrorCode(error)
+      : 'E-CLIENT-LOAD';
     const reasons = {
+      'E-CLIENT-LOAD': 'The Supabase client helper script could not be loaded.',
       'E-CONFIG': 'Supabase browser configuration or SDK is missing or invalid.',
       'E-NETWORK': 'Supabase could not be reached or returned a server error.',
       'E-PROVIDER': 'Supabase rejected Google sign-in; check that the Google provider is enabled.',
@@ -226,12 +230,14 @@
       await showDashboard();
     } catch (error) {
       const code = reportAuthError(error);
-      const configured = code === 'E-CONFIG';
+      const configured = code === 'E-CONFIG' || code === 'E-CLIENT-LOAD';
       showAuthState(
         configured ? 'Sign-in unavailable' : 'Service unreachable',
-        configured
-          ? 'The sign-in service is not configured. Please try again later.'
-          : 'The property service could not be reached. Check your connection and try again.',
+        code === 'E-CLIENT-LOAD'
+          ? 'The sign-in service failed to load. Reload the page and try again.'
+          : configured
+            ? 'The sign-in service is not configured. Please try again later.'
+            : 'The property service could not be reached. Check your connection and try again.',
         true,
         code
       );
@@ -276,8 +282,8 @@
     }
   }
 
-  function renderListingRows(rows, total) {
-    const tbody = $('#listing-table-body');
+  function renderListingRows(rows, total, tbody = $('#listing-table-body')) {
+    if (!tbody || !tbody.isConnected || tbody !== $('#listing-table-body')) return;
     if (!rows.length) {
       tbody.innerHTML = '<tr><td colspan="7" class="empty">No listings match this search.</td></tr>';
     } else {
@@ -302,18 +308,23 @@
 
   async function loadListings() {
     const tbody = $('#listing-table-body');
+    if (!tbody || !tbody.isConnected || !view.contains(tbody)) return;
     tbody.innerHTML = '<tr><td colspan="7" class="empty">Loading listings...</td></tr>';
     let query = clientFor().from('listings').select('*', { count: 'exact' }).order('created_at', { ascending: false });
     if (currentStatus !== 'all') query = query.eq('status', currentStatus);
     if (currentSearch) query = query.ilike('title', `%${currentSearch.replace(/[%_\\]/g, '\\$&')}%`);
     const start = (currentPage - 1) * PAGE_SIZE;
-    const { data, count, error } = await query.range(start, start + PAGE_SIZE - 1);
-    if (error) {
+    try {
+      const { data, count, error } = await query.range(start, start + PAGE_SIZE - 1);
+      if (tbody !== $('#listing-table-body') || !tbody.isConnected) return;
+      if (error) throw error;
+      renderListingRows(data || [], count || 0, tbody);
+    } catch (error) {
+      if (tbody !== $('#listing-table-body') || !tbody.isConnected) return;
+      console.error('[ISH admin listings] Unable to load listings.', error);
       showNotice('Listings could not be loaded. Please try again.', 'error');
       tbody.innerHTML = '<tr><td colspan="7" class="empty">Listings are temporarily unavailable.</td></tr>';
-      return;
     }
-    renderListingRows(data || [], count || 0);
   }
 
   function renderListingsView() {
@@ -333,7 +344,9 @@
     $('#listing-search').addEventListener('input', () => {
       window.clearTimeout(searchTimer);
       searchTimer = window.setTimeout(() => {
-        currentSearch = $('#listing-search').value.trim();
+        const searchInput = $('#listing-search');
+        if (!searchInput || !$('#listing-table-body')) return;
+        currentSearch = searchInput.value.trim();
         currentPage = 1;
         loadListings();
       }, 300);

@@ -1,4 +1,4 @@
 project_id = "ish-properties"
 
 [functions.brochure-upload]
-verify_jwt = true
+verify_jwt = false

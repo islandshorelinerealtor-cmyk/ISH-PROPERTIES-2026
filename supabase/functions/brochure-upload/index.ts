@@ -7,6 +7,7 @@ const csrfSecret = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const allowedOrigins = new Set([
   'https://islandshoreline.org',
+  'https://ish-properties-2026.islandshorelinerealtor.workers.dev',
   'http://localhost:3000',
   'http://127.0.0.1:3000'
 ]);
@@ -20,7 +21,7 @@ function response(body: unknown, status: number, origin: string | null) {
   if (origin && allowedOrigins.has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Vary', 'Origin');
-    headers.set('Access-Control-Allow-Headers', 'authorization, apikey, content-type, x-csrf-token');
+    headers.set('Access-Control-Allow-Headers', 'authorization, apikey, content-type, x-client-info, x-csrf-token, x-upsert');
     headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   }
   return new Response(status === 204 ? null : JSON.stringify(body), { status, headers });
