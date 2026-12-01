@@ -406,11 +406,7 @@
       const addressText = [listing.address, listing.area, listing.city, listing.state, listing.country]
         .filter(Boolean).join(', ');
       try {
-        const result = await window.ISHLocationGeocoder.search(
-          addressText,
-          window.ISH_GEOAPIFY_CONFIG?.apiKey,
-          'NG'
-        );
+        const result = await window.ISHLocationGeocoder.search(addressText);
         locationReview.push({
           id: listing.id,
           title: listing.title || 'Untitled listing',
@@ -424,7 +420,7 @@
           title: listing.title || 'Untitled listing',
           address: addressText,
           result: null,
-          message: error.code === 'missing-key' ? 'Geoapify key is missing' : 'Search failed'
+          message: error.code === 'quota' ? 'Photon rate limit reached' : 'Search failed'
         });
       }
       if (panel) {
@@ -599,10 +595,10 @@
           <label for="listing-location-search">Find location</label>
           <div class="location-search-controls"><input id="listing-location-search" type="search" autocomplete="off" value="${escapeHtml([record?.address, record?.area, record?.city, record?.state].filter(Boolean).join(', '))}" placeholder="Enter an address, estate or landmark"><button id="listing-location-search-button" class="button button-outline" type="button">Find location</button></div>
           <div id="listing-location-suggestions" class="location-suggestions" role="listbox" hidden></div>
-          <small id="listing-location-message" role="status" aria-live="polite">Search manually; results are not saved until you confirm the pin. Photon is a public fallback with fair-use limits.</small>
-          <p class="map-attribution"><a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Powered by Geoapify</a> · © OpenStreetMap contributors</p>
+          <small id="listing-location-message" role="status" aria-live="polite">Search manually; results are not saved until you confirm the pin. Photon is a public instance with fair-use limits.</small>
+          <p class="map-attribution">© OpenStreetMap contributors</p>
         </div>
-        <div class="field wide"><div id="listing-location-map" class="listing-location-map" role="application" aria-label="Choose property location on map"></div><p class="map-attribution"><a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Powered by Geoapify</a> · © OpenStreetMap contributors</p></div>
+        <div class="field wide"><div id="listing-location-map" class="listing-location-map" role="application" aria-label="Choose property location on map"></div><p class="map-attribution">© OpenStreetMap contributors</p></div>
         <div class="field wide"><details class="listing-coordinates"><summary>Advanced (coordinates)</summary>
           <p class="muted">Coordinates are filled from the address search or map pin. Enable manual override to edit them.</p>
           <label class="inline-check"><input id="listing-coordinate-override" type="checkbox"> Enable manual coordinate override</label>
@@ -702,38 +698,27 @@
       searching = true;
       locationSearchButton.disabled = true;
       try {
-        const result = await window.ISHLocationGeocoder.search(
-          query,
-          window.ISH_GEOAPIFY_CONFIG?.apiKey,
-          'NG'
-        );
+        const result = await window.ISHLocationGeocoder.search(query);
         if (!isCurrentView(token)) return;
         suggestionFeatures = result.results;
         if (!result.results.length) {
           locationSuggestions.replaceChildren();
           locationSuggestions.hidden = true;
-          setLocationMessage(result.fallback
-            ? 'No matching locations were found. Photon is a public instance with fair-use limits; try a more specific address.'
-            : 'No matching locations were found. Try a more specific address.');
+          setLocationMessage('No matching locations were found. Photon is a public instance with fair-use limits; try a more specific address.');
           return;
         }
         locationSuggestions.innerHTML = result.results.map((item, index) =>
           `<button type="button" class="location-suggestion" role="option" data-location-index="${index}">${escapeHtml(item.label)} <small>${escapeHtml(item.precision)}</small></button>`
         ).join('');
         locationSuggestions.hidden = false;
-        const fallbackNotice = result.fallback
-          ? ` Geoapify ${result.primaryReason === 'invalid-key' ? 'key is invalid' : result.primaryReason === 'quota' ? 'quota was reached' : 'was unavailable'}; Photon is a public instance with fair-use limits.`
-          : '';
-        setLocationMessage(`Choose a result, inspect the pin, and confirm it before saving.${fallbackNotice}`);
+        setLocationMessage('Choose a result, inspect the pin, and confirm it before saving. Photon is a public instance with fair-use limits.');
       } catch (error) {
         if (!isCurrentView(token)) return;
-        setLocationMessage(error.code === 'missing-key'
-          ? 'Geoapify key is not configured in this admin build.'
-          : error.primaryReason === 'invalid-key'
-            ? 'Geoapify rejected its key and Photon is unavailable.'
-            : error.primaryReason === 'quota'
-              ? 'Geoapify quota was reached and Photon is unavailable.'
-              : 'Address search failed due to a network or timeout error.');
+        setLocationMessage(error.code === 'quota'
+          ? 'Photon rate limit reached. Wait before searching again.'
+          : error.code === 'timeout'
+            ? 'Address search timed out. Try again.'
+            : 'Address search failed due to a network error. Try again.');
       } finally {
         searching = false;
         locationSearchButton.disabled = false;

@@ -1,169 +1,121 @@
-(function (root) {
-  'use strict';
-
+(function (root, factory) {
+  const geocoder = factory();
+  if (typeof module === 'object' && module.exports) module.exports = geocoder;
+  else root.ISHLocationGeocoder = geocoder;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const PHOTON_ENDPOINT = 'https://photon.komoot.io/api/';
+  const TIMEOUT_MS = 10000;
+  const MAX_RESULTS = 5;
   const cache = new Map();
-  const TIMEOUT_MS = 10_000;
 
-  function hasValidCoordinates(latitude, longitude) {
-    if (latitude == null || longitude == null ||
-        String(latitude).trim() === '' || String(longitude).trim() === '') return false;
-    const lat = Number(latitude);
-    const lng = Number(longitude);
-    return Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
-      Number.isFinite(lng) && lng >= -180 && lng <= 180;
+  function precisionFor(feature) {
+    const properties = feature && feature.properties ? feature.properties : {};
+    const type = String(properties.type || properties.osm_value || '').toLowerCase();
+    if (properties.housenumber || /building|house|residential|apartments/.test(type)) return 'exact';
+    if (/street|road|avenue|highway|path/.test(type)) return 'street';
+    if (/district|suburb|neighbourhood|quarter|borough/.test(type)) return 'area';
+    return 'city';
   }
 
-  function looksLikeSwappedNigeriaCoordinates(latitude, longitude) {
-    const lat = Number(latitude);
-    const lng = Number(longitude);
-    return Number.isFinite(lat) && Number.isFinite(lng) &&
-      lat >= 3 && lat <= 15 && lng >= 3 && lng <= 15 && lat < lng;
+  function mapPhotonResult(feature) {
+    const coordinates = feature && feature.geometry && feature.geometry.coordinates;
+    if (!Array.isArray(coordinates) || coordinates.length < 2) return null;
+    const longitude = Number(coordinates[0]);
+    const latitude = Number(coordinates[1]);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+        latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+
+    const properties = feature.properties || {};
+    const area = String(
+      properties.district || properties.locality || properties.suburb || properties.neighbourhood || ''
+    );
+    const city = String(properties.city || properties.town || properties.village || '');
+    const state = String(properties.state || '');
+    const country = String(properties.country || 'Nigeria');
+    const labelParts = [
+      properties.housenumber,
+      properties.street,
+      properties.name,
+      area,
+      city,
+      state,
+      country
+    ].filter(Boolean).map(String);
+
+    return {
+      label: [...new Set(labelParts)].join(', ') || 'Unnamed location',
+      area,
+      city,
+      state,
+      country,
+      lat: latitude,
+      lng: longitude,
+      precision: precisionFor(feature),
+      source: 'photon'
+    };
   }
 
-  function precisionFor(type) {
-    const value = String(type || '').toLowerCase();
-    if (/building|house|housenumber|amenity|address/.test(value)) return 'exact';
-    if (/street|road|highway/.test(value)) return 'street';
-    if (/city|town|village|municipality/.test(value)) return 'city';
-    return 'area';
+  function hasValidCoordinates(lat, lng) {
+    if ((typeof lat !== 'number' && typeof lat !== 'string') ||
+        (typeof lng !== 'number' && typeof lng !== 'string') ||
+        String(lat).trim() === '' || String(lng).trim() === '') return false;
+    const latitude = Number(lat);
+    const longitude = Number(lng);
+    return Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 &&
+      Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
   }
 
-  function geoapifyResults(data) {
-    return (data.results || []).flatMap(result => {
-      const lat = Number(result.lat);
-      const lng = Number(result.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
-          lat < -90 || lat > 90 || lng < -180 || lng > 180) return [];
-      const properties = result;
-      const label = [
-        properties.housenumber,
-        properties.street,
-        properties.name,
-        properties.suburb || properties.district,
-        properties.city,
-        properties.state,
-        properties.country
-      ].filter(Boolean).map(String).join(', ');
-      return [{
-        label: label || String(properties.formatted || ''),
-        area: String(properties.suburb || properties.district || ''),
-        city: String(properties.city || ''),
-        state: String(properties.state || ''),
-        country: String(properties.country || 'Nigeria'),
-        lat,
-        lng,
-        precision: precisionFor(properties.result_type || properties.type),
-        source: 'geoapify'
-      }];
-    }).slice(0, 5);
+  function looksLikeSwappedNigeriaCoordinates(lat, lng) {
+    if (!hasValidCoordinates(lat, lng)) return false;
+    const latitude = Number(lat);
+    const longitude = Number(lng);
+    return latitude >= 3 && latitude <= 15 && longitude >= 4 && longitude <= 14;
   }
 
-  function photonResults(data) {
-    return (data.features || []).flatMap(feature => {
-      const [lng, lat] = feature.geometry?.coordinates || [];
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
-          lat < -90 || lat > 90 || lng < -180 || lng > 180) return [];
-      const properties = feature.properties || {};
-      const label = [
-        properties.housenumber,
-        properties.street,
-        properties.name,
-        properties.district || properties.locality,
-        properties.city,
-        properties.state,
-        properties.country
-      ].filter(Boolean).map(String).join(', ');
-      return [{
-        label: label || String(properties.label || ''),
-        area: String(properties.district || properties.locality || ''),
-        city: String(properties.city || ''),
-        state: String(properties.state || ''),
-        country: String(properties.country || 'Nigeria'),
-        lat,
-        lng,
-        precision: precisionFor(properties.type || properties.osm_value),
-        source: 'photon'
-      }];
-    }).slice(0, 5);
-  }
-
-  async function requestJson(url, fetchImpl) {
+  async function requestPhoton(query, fetchImpl) {
+    const url = new URL(PHOTON_ENDPOINT);
+    url.searchParams.set('q', query);
+    url.searchParams.set('limit', String(MAX_RESULTS));
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const response = await fetchImpl(url, { signal: controller.signal });
+      const response = await fetchImpl(url.toString(), { signal: controller.signal });
       if (!response.ok) {
-        const error = new Error('Address provider returned an unsuccessful response.');
-        error.status = response.status;
+        const error = new Error('Photon address search returned an error.');
+        error.code = response.status === 429 ? 'quota' : 'network';
         throw error;
       }
-      return await response.json();
+      const payload = await response.json();
+      const features = Array.isArray(payload && payload.features) ? payload.features : [];
+      return features.map(mapPhotonResult).filter(Boolean).slice(0, MAX_RESULTS);
+    } catch (error) {
+      if (error && error.code) throw error;
+      const failure = new Error('Photon address search is unavailable.');
+      failure.code = error && error.name === 'AbortError' ? 'timeout' : 'network';
+      throw failure;
     } finally {
-      clearTimeout(timeout);
+      clearTimeout(timer);
     }
   }
 
-  async function search(query, apiKey, countryCode = 'NG', fetchImpl = root.fetch.bind(root)) {
+  async function search(query, fetchImpl = globalThis.fetch.bind(globalThis)) {
     const text = String(query || '').trim();
-    if (text.length < 3) return { results: [], provider: null, reason: 'short-query' };
-    if (!apiKey) {
-      const error = new Error('Geoapify API key is missing from this admin build.');
-      error.code = 'missing-key';
-      throw error;
-    }
-    const cacheKey = `${countryCode}:${text.toLocaleLowerCase()}`;
+    if (text.length < 3) return { results: [], provider: 'photon' };
+
+    const cacheKey = text.toLocaleLowerCase();
     if (cache.has(cacheKey)) return cache.get(cacheKey);
 
-    const geoParams = new URLSearchParams({
-      text,
-      filter: `countrycode:${String(countryCode || 'NG').toLowerCase()}`,
-      bias: 'proximity:3.4,6.5',
-      format: 'json',
-      limit: '5',
-      apiKey
-    });
-    let primaryReason = 'empty';
-    try {
-      const data = await requestJson(`https://api.geoapify.com/v1/geocode/search?${geoParams}`, fetchImpl);
-      const results = geoapifyResults(data);
-      if (results.length) {
-        const result = { results, provider: 'geoapify', fallback: false };
-        cache.set(cacheKey, result);
-        return result;
-      }
-    } catch (error) {
-      primaryReason = error.status === 401 || error.status === 403
-        ? 'invalid-key'
-        : error.status === 429
-          ? 'quota'
-          : error.name === 'AbortError'
-            ? 'timeout'
-            : 'network';
-    }
-
-    try {
-      const photonParams = new URLSearchParams({ q: text, limit: '5' });
-      const data = await requestJson(`https://photon.komoot.io/api/?${photonParams}`, fetchImpl);
-      const result = { results: photonResults(data), provider: 'photon', fallback: true, primaryReason };
-      cache.set(cacheKey, result);
-      return result;
-    } catch (error) {
-      const failure = new Error('Geoapify and Photon address search are unavailable.');
-      failure.code = error.status === 429 ? 'photon-quota' : error.name === 'AbortError' ? 'timeout' : 'network';
-      failure.primaryReason = primaryReason;
-      throw failure;
-    }
+    const result = {
+      results: await requestPhoton(text, fetchImpl),
+      provider: 'photon'
+    };
+    cache.set(cacheKey, result);
+    return result;
   }
 
-  const api = {
-    search,
-    precisionFor,
-    geoapifyResults,
-    photonResults,
-    hasValidCoordinates,
-    looksLikeSwappedNigeriaCoordinates,
-    clearCache: () => cache.clear()
-  };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  root.ISHLocationGeocoder = api;
-}(typeof window !== 'undefined' ? window : globalThis));
+  function clearCache() {
+    cache.clear();
+  }
+
+  return { search, clearCache, hasValidCoordinates, looksLikeSwappedNigeriaCoordinates };
+});

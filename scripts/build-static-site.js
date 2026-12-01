@@ -228,7 +228,7 @@ function addAdminHeadMetadata(html, file) {
   return html.replace(/<head\b[^>]*>/i, match => `${match}${htmlTitle}${metadata}${icons}`);
 }
 
-function copyAdminSite(geoapifyKey) {
+function copyAdminSite() {
   const adminDirectory = path.join(root, 'admin');
   const adminOutputDirectory = path.join(outputDirectory, 'admin-api');
   fs.rmSync(adminOutputDirectory, { recursive: true, force: true });
@@ -243,10 +243,6 @@ function copyAdminSite(geoapifyKey) {
       fs.copyFileSync(sourcePath, destinationPath);
     }
   }
-  fs.writeFileSync(
-    path.join(adminOutputDirectory, 'geocoder-config.js'),
-    `window.ISH_GEOAPIFY_CONFIG = ${JSON.stringify({ apiKey: geoapifyKey })};\n`
-  );
   const pdfjsDirectory = path.join(root, 'node_modules', 'pdfjs-dist', 'build');
   const pdfjsOutputDirectory = path.join(adminOutputDirectory, 'pdfjs');
   fs.mkdirSync(pdfjsOutputDirectory, { recursive: true });
@@ -437,27 +433,6 @@ function validateSupabaseConfig(config) {
   return { url: config.url, anonKey: config.anonKey };
 }
 
-function validateGeoapifyKey(value) {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new Error('GEOAPIFY_API_KEY is required to build the admin location picker.');
-  }
-  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----|service[_-]?role|sb_secret_/i.test(value)) {
-    throw new Error('GEOAPIFY_API_KEY must be a restricted public Geoapify browser key, not a private or service key.');
-  }
-  return value.trim();
-}
-
-function validateBuildEnvironment(environment = process.env) {
-  const requiredNames = ['GEOAPIFY_API_KEY'];
-  const missingNames = requiredNames.filter(name =>
-    typeof environment[name] !== 'string' || !environment[name].trim()
-  );
-  if (missingNames.length) {
-    throw new Error(`Missing required build environment variables: ${missingNames.join(', ')}`);
-  }
-  return { geoapifyKey: validateGeoapifyKey(environment.GEOAPIFY_API_KEY) };
-}
-
 function readSupabaseConfig() {
   const contents = fs.readFileSync(supabaseConfigPath, 'utf8');
   const readString = name => {
@@ -470,7 +445,7 @@ function readSupabaseConfig() {
   });
 }
 
-function auditPublishedSite(directory = outputDirectory, geoapifyKey = '') {
+function auditPublishedSite(directory = outputDirectory) {
   const errors = [];
   const forbiddenDirectories = new Set(['.git', '.wrangler', 'node_modules', 'private', 'secrets', 'server', 'uploads']);
   const secretPatterns = [
@@ -509,26 +484,6 @@ function auditPublishedSite(directory = outputDirectory, geoapifyKey = '') {
     }
   }
   auditOutputTree(directory);
-  if (geoapifyKey) {
-    const configPath = path.join(directory, 'admin-api', 'geocoder-config.js');
-    const allowedPath = path.relative(directory, configPath);
-    if (!fs.existsSync(configPath) || !fs.readFileSync(configPath, 'utf8').includes(geoapifyKey)) {
-      errors.push('admin-api/geocoder-config.js is missing the configured Geoapify browser key');
-    }
-    const scanForGeoapifyKey = currentDirectory => {
-      if (!fs.existsSync(currentDirectory)) return;
-      for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
-        const currentPath = path.join(currentDirectory, entry.name);
-        if (entry.isDirectory()) {
-          scanForGeoapifyKey(currentPath);
-        } else if (entry.isFile() && path.relative(directory, currentPath) !== allowedPath &&
-                   fs.readFileSync(currentPath).includes(Buffer.from(geoapifyKey))) {
-          errors.push(`${path.relative(directory, currentPath)} contains the admin-only Geoapify key`);
-        }
-      }
-    };
-    scanForGeoapifyKey(directory);
-  }
   const routeManifestFile = path.join(directory, staticRoutesPath.slice(1));
   const routeManifest = fs.existsSync(routeManifestFile)
     ? JSON.parse(fs.readFileSync(routeManifestFile, 'utf8'))
@@ -680,7 +635,6 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
 }
 
 async function buildStaticSite(configOverride) {
-  const { geoapifyKey } = validateBuildEnvironment();
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
   fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   fs.mkdirSync(outputDirectory, { recursive: true });
@@ -697,7 +651,7 @@ async function buildStaticSite(configOverride) {
   }
   copyDirectory(path.join(sourceDirectory, 'og'), path.join(outputDirectory, 'og'));
   fs.copyFileSync(path.join(root, 'data', 'brand-assets.json'), path.join(outputDirectory, 'brand-assets.json'));
-  copyAdminSite(geoapifyKey);
+  copyAdminSite();
   fs.writeFileSync(
     path.join(outputDirectory, 'config.js'),
     `window.ISH_SUPABASE_CONFIG = ${JSON.stringify(supabaseConfig, null, 2)};\n`
@@ -828,7 +782,7 @@ async function buildStaticSite(configOverride) {
     '/admin-api/*',
     '  Cache-Control: no-store',
     '  X-Robots-Tag: noindex, nofollow',
-    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com https://api.geoapify.com https://photon.komoot.io; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
+    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com https://photon.komoot.io; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
     '',
     '/config.js',
     '  Cache-Control: no-store',
@@ -879,7 +833,7 @@ async function buildStaticSite(configOverride) {
     ''
   ].join('\n'));
 
-  const errors = auditPublishedSite(outputDirectory, geoapifyKey);
+  const errors = auditPublishedSite(outputDirectory);
   if (errors.length) throw new Error(`Static site has broken local references:\n${errors.join('\n')}`);
   return outputDirectory;
 }
@@ -897,7 +851,5 @@ module.exports = {
   auditPublishedSite,
   buildStaticSite,
   pageFiles,
-  validateBuildEnvironment,
-  validateGeoapifyKey,
   validateSupabaseConfig
 };
