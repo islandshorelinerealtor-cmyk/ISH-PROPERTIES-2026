@@ -670,11 +670,7 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
 
 async function buildStaticSite(configOverride) {
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
-  const geoapifyKeyValue = process.env.GEOAPIFY_API_KEY;
-  const geoapifyKeyPresent = typeof geoapifyKeyValue === 'string' && geoapifyKeyValue.trim().length > 0;
-  const geoapifyKeyLength = typeof geoapifyKeyValue === 'string' ? geoapifyKeyValue.length : 0;
-  console.log(`GEOAPIFY_API_KEY present: ${geoapifyKeyPresent}, length: ${geoapifyKeyLength}`);
-  const geoapifyKey = validateGeoapifyKey(geoapifyKeyValue);
+  const geoapifyKey = validateGeoapifyKey(process.env.GEOAPIFY_API_KEY);
   fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   fs.mkdirSync(outputDirectory, { recursive: true });
 

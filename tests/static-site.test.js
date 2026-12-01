@@ -37,7 +37,6 @@ test('Cloudflare export renders the current pages and static deployment data', a
     if (previousGeoapifyKey === undefined) delete process.env.GEOAPIFY_API_KEY;
     else process.env.GEOAPIFY_API_KEY = previousGeoapifyKey;
   }
-  assert.match(buildLogs.join('\n'), /GEOAPIFY_API_KEY present: true, length: \d+/);
   assert.doesNotMatch(buildLogs.join('\n'), new RegExp(geoapifyTestKey));
 
   const home = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
