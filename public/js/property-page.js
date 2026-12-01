@@ -41,7 +41,13 @@
       document.getElementById('ish-property-price').textContent = formatPrice(item.price);
       document.querySelector('.page-title .title').textContent = item.title || 'Property details';
       document.querySelector('.page-breadcrumb li:last-child').textContent = item.title || 'Property details';
-      document.getElementById('ish-property-address').textContent = item.address || '';
+      const locationPrivacy = item.location_privacy || 'exact';
+      const locationText = locationPrivacy === 'exact'
+        ? item.address
+        : locationPrivacy === 'approximate'
+          ? [item.area, item.city, item.state].filter(Boolean).join(', ')
+          : '';
+      document.getElementById('ish-property-address').textContent = locationText || '';
       document.getElementById('ish-property-description').innerHTML = String(item.description || '')
         .split(/\n{2,}/)
         .map(paragraph => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
@@ -63,7 +69,7 @@
       const facts = [
         item.beds ? `${number(item.beds)} beds` : '',
         item.baths ? `${number(item.baths)} baths` : '',
-        item.area ? `${number(item.area).toLocaleString()} sq ft` : '',
+        item.areaSqFt ? `${number(item.areaSqFt).toLocaleString()} sq ft` : '',
         item.halfBaths ? `${number(item.halfBaths)} half baths` : ''
       ].filter(Boolean);
       document.getElementById('ish-property-facts').innerHTML = facts.map(fact => `<li>${escapeHtml(fact)}</li>`).join('');
@@ -77,21 +83,34 @@
       content.hidden = false;
 
       const mapContainer = document.getElementById('ish-property-map');
+      const directions = document.getElementById('ish-property-directions');
       if (window.L) {
         const hasCoordinates = item.lat != null && item.lng != null &&
           String(item.lat).trim() !== '' && String(item.lng).trim() !== '' &&
           Number.isFinite(Number(item.lat)) && Number(item.lat) >= -90 && Number(item.lat) <= 90 &&
           Number.isFinite(Number(item.lng)) && Number(item.lng) >= -180 && Number(item.lng) <= 180;
-        const center = hasCoordinates ? [Number(item.lat), Number(item.lng)] : [9.07, 7.49];
-        const map = window.L.map(mapContainer).setView(center, hasCoordinates ? 14 : 6);
-        mapContainer.setAttribute('aria-label', hasCoordinates
-          ? `Map showing ${item.address || item.title || 'property location'}`
-          : 'No map location is available for this property');
-        window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '&copy; OpenStreetMap contributors'
-        }).addTo(map);
-        if (hasCoordinates) window.L.marker(center).addTo(map).bindPopup(escapeHtml(item.title || 'Property'));
+        const showMap = hasCoordinates && locationPrivacy !== 'hidden';
+        mapContainer.hidden = !showMap;
+        if (showMap) {
+          const center = [Number(item.lat), Number(item.lng)];
+          const map = window.L.map(mapContainer).setView(center, locationPrivacy === 'exact' ? 15 : 13);
+          mapContainer.setAttribute('aria-label', `Map showing ${locationText || 'property location'}`);
+          window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+          }).addTo(map);
+          if (locationPrivacy === 'approximate') {
+            window.L.circle(center, { radius: 250 }).addTo(map);
+          } else {
+            window.L.marker(center).addTo(map).bindPopup(escapeHtml(item.title || 'Property'));
+          }
+          if (directions && locationPrivacy === 'exact') {
+            directions.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${item.lat},${item.lng}`)}`;
+            directions.hidden = false;
+          }
+        } else if (directions) {
+          directions.hidden = true;
+        }
       } else {
         mapContainer.textContent = 'The map is temporarily unavailable.';
       }

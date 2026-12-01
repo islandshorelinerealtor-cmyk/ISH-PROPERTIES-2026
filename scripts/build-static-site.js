@@ -4,6 +4,7 @@ const os = require('node:os');
 const net = require('node:net');
 const crypto = require('node:crypto');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const root = path.resolve(__dirname, '..');
 const sourceDirectory = path.join(root, 'public');
@@ -36,6 +37,7 @@ const originalSiteHosts = new Set(['islandshoreline.org', 'www.islandshoreline.o
 const supabaseConfigPath = path.join(sourceDirectory, 'config.js');
 const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
 const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
+const brandAssets = JSON.parse(fs.readFileSync(path.join(root, 'data', 'brand-assets.json'), 'utf8'));
 const staticApiPath = '/ish-static-api.json';
 const staticRoutesPath = '/ish-static-routes.json';
 const currentPageAliases = new Map([
@@ -141,7 +143,8 @@ function rewriteCssReference(value, sourcePath) {
 }
 
 function rewriteHtml(html) {
-  return html
+  const canonicalTag = html.match(/<link\b(?=[^>]*\brel\s*=\s*["'][^"']*\bcanonical\b[^"']*["'])[^>]*>/i)?.[0];
+  const rewritten = html
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<meta\b(?=[^>]*\bname\s*=\s*["']generator["'])[^>]*>/gi, '')
     .replace(/<link\b[^>]*(?:wp-json|xmlrpc|oembed|(?:comments?[-/]?)?feed|edituri)[^>]*>/gi, '')
@@ -159,6 +162,9 @@ function rewriteHtml(html) {
       })
     .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (_match, quote, value) =>
       `url(${quote}${rewriteCssReference(value.trim(), '')}${quote})`);
+  return canonicalTag
+    ? rewritten.replace(/<link\b(?=[^>]*\brel\s*=\s*["'][^"']*\bcanonical\b[^"']*["'])[^>]*>/i, canonicalTag)
+    : rewritten;
 }
 
 function rewriteCss(css, sourcePath) {
@@ -174,20 +180,73 @@ function copyDirectory(source, destination) {
   fs.cpSync(source, destination, { recursive: true });
 }
 
-function copyAdminSite() {
+function addAdminHeadMetadata(html, file) {
+  const siteUrl = (process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '');
+  const pagePath = `/admin-api/${file}`;
+  const title = file === 'login.html' ? 'Admin Login | ISH Properties' : 'Admin Dashboard | ISH Properties';
+  const description = file === 'login.html'
+    ? 'Sign in to manage ISH Properties listings and content.'
+    : 'Manage ISH Properties listings, content, and brochures.';
+  const image = new URL(`/og/${brandAssets.defaultShareImage}`, siteUrl).href;
+  const htmlTitle = `<title>${title}</title>`;
+  const metadata = [
+    `<meta name="description" content="${description}">`,
+    `<link rel="canonical" href="${siteUrl}${pagePath}">`,
+    '<meta property="og:site_name" content="ISH Properties">',
+    '<meta property="og:locale" content="en_NG">',
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:title" content="${title}">`,
+    `<meta property="og:description" content="${description}">`,
+    `<meta property="og:url" content="${siteUrl}${pagePath}">`,
+    `<meta property="og:image" content="${image}">`,
+    `<meta property="og:image:secure_url" content="${image}">`,
+    '<meta property="og:image:width" content="1200">',
+    '<meta property="og:image:height" content="630">',
+    '<meta property="og:image:type" content="image/png">',
+    '<meta property="og:image:alt" content="ISH Properties — Island Shoreline real estate">',
+    '<meta name="twitter:card" content="summary_large_image">',
+    `<meta name="twitter:title" content="${title}">`,
+    `<meta name="twitter:description" content="${description}">`,
+    `<meta name="twitter:image" content="${image}">`,
+    '<meta name="twitter:image:alt" content="ISH Properties — Island Shoreline real estate">'
+  ].join('');
+  const icons = [
+    '<link rel="icon" href="/favicon.ico" sizes="any">',
+    '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">',
+    '<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+    '<link rel="manifest" href="/site.webmanifest">',
+    `<meta name="theme-color" content="${brandAssets.themeColor}">`
+  ].join('');
+  html = html
+    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, '')
+    .replace(/<meta\b(?=[^>]*\bname=["']description["'])[^>]*>/gi, '')
+    .replace(/<meta\b(?=[^>]*\bproperty=["']og:[^"']+["'])[^>]*>/gi, '')
+    .replace(/<meta\b(?=[^>]*\bname=["']twitter:[^"']+["'])[^>]*>/gi, '')
+    .replace(/<link\b(?=[^>]*\brel=["'][^"']*(?:icon|manifest|canonical)[^"']*["'])[^>]*>/gi, '')
+    .replace(/<meta\b(?=[^>]*\bname=["']theme-color["'])[^>]*>/gi, '');
+  return html.replace(/<head\b[^>]*>/i, match => `${match}${htmlTitle}${metadata}${icons}`);
+}
+
+function copyAdminSite(geoapifyKey) {
   const adminDirectory = path.join(root, 'admin');
   const adminOutputDirectory = path.join(outputDirectory, 'admin-api');
   fs.rmSync(adminOutputDirectory, { recursive: true, force: true });
   fs.mkdirSync(adminOutputDirectory, { recursive: true });
-  for (const file of ['login.html', 'dashboard.html', 'admin.css', 'admin-ui.js', 'supabase-login.js', 'supabase-dashboard.js', 'brochures-admin.js']) {
+  for (const file of ['login.html', 'dashboard.html', 'admin.css', 'admin-ui.js', 'supabase-login.js', 'supabase-dashboard.js', 'brochures-admin.js', 'location-geocoder.js']) {
     const sourcePath = path.join(adminDirectory, file);
     const destinationPath = path.join(adminOutputDirectory, file);
     if (/\.html$/i.test(file)) {
-      fs.writeFileSync(destinationPath, rewriteHtml(fs.readFileSync(sourcePath, 'utf8')));
+      const html = rewriteHtml(fs.readFileSync(sourcePath, 'utf8'));
+      fs.writeFileSync(destinationPath, addAdminHeadMetadata(html, file));
     } else {
       fs.copyFileSync(sourcePath, destinationPath);
     }
   }
+  fs.writeFileSync(
+    path.join(adminOutputDirectory, 'geocoder-config.js'),
+    `window.ISH_GEOAPIFY_CONFIG = ${JSON.stringify({ apiKey: geoapifyKey })};\n`
+  );
   const pdfjsDirectory = path.join(root, 'node_modules', 'pdfjs-dist', 'build');
   const pdfjsOutputDirectory = path.join(adminOutputDirectory, 'pdfjs');
   fs.mkdirSync(pdfjsOutputDirectory, { recursive: true });
@@ -198,6 +257,15 @@ function copyAdminSite() {
   const leafletDirectory = path.join(root, 'node_modules', 'leaflet', 'dist');
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.css'), path.join(outputDirectory, 'assets', 'css', 'leaflet.css'));
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.js'), path.join(outputDirectory, 'assets', 'js', 'leaflet.js'));
+  const markerClusterDirectory = path.join(root, 'node_modules', 'leaflet.markercluster', 'dist');
+  fs.copyFileSync(
+    path.join(markerClusterDirectory, 'MarkerCluster.Default.css'),
+    path.join(outputDirectory, 'assets', 'css', 'MarkerCluster.Default.css')
+  );
+  fs.copyFileSync(
+    path.join(markerClusterDirectory, 'leaflet.markercluster-global.js'),
+    path.join(outputDirectory, 'assets', 'js', 'leaflet.markercluster.js')
+  );
   const tusDirectory = path.join(root, 'node_modules', 'tus-js-client', 'dist');
   fs.copyFileSync(path.join(tusDirectory, 'tus.min.js'), path.join(outputDirectory, 'assets', 'js', 'tus.min.js'));
   fs.copyFileSync(path.join(root, 'node_modules', 'tus-js-client', 'LICENSE'), path.join(outputDirectory, 'assets', 'js', 'tus-js-client.LICENSE'));
@@ -369,6 +437,16 @@ function validateSupabaseConfig(config) {
   return { url: config.url, anonKey: config.anonKey };
 }
 
+function validateGeoapifyKey(value) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error('GEOAPIFY_API_KEY is required to build the admin location picker.');
+  }
+  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----|service[_-]?role|sb_secret_/i.test(value)) {
+    throw new Error('GEOAPIFY_API_KEY must be a restricted public Geoapify browser key, not a private or service key.');
+  }
+  return value.trim();
+}
+
 function readSupabaseConfig() {
   const contents = fs.readFileSync(supabaseConfigPath, 'utf8');
   const readString = name => {
@@ -381,7 +459,7 @@ function readSupabaseConfig() {
   });
 }
 
-function auditPublishedSite(directory = outputDirectory) {
+function auditPublishedSite(directory = outputDirectory, geoapifyKey = '') {
   const errors = [];
   const forbiddenDirectories = new Set(['.git', '.wrangler', 'node_modules', 'private', 'secrets', 'server', 'uploads']);
   const secretPatterns = [
@@ -420,6 +498,26 @@ function auditPublishedSite(directory = outputDirectory) {
     }
   }
   auditOutputTree(directory);
+  if (geoapifyKey) {
+    const configPath = path.join(directory, 'admin-api', 'geocoder-config.js');
+    const allowedPath = path.relative(directory, configPath);
+    if (!fs.existsSync(configPath) || !fs.readFileSync(configPath, 'utf8').includes(geoapifyKey)) {
+      errors.push('admin-api/geocoder-config.js is missing the configured Geoapify browser key');
+    }
+    const scanForGeoapifyKey = currentDirectory => {
+      if (!fs.existsSync(currentDirectory)) return;
+      for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
+        const currentPath = path.join(currentDirectory, entry.name);
+        if (entry.isDirectory()) {
+          scanForGeoapifyKey(currentPath);
+        } else if (entry.isFile() && path.relative(directory, currentPath) !== allowedPath &&
+                   fs.readFileSync(currentPath).includes(Buffer.from(geoapifyKey))) {
+          errors.push(`${path.relative(directory, currentPath)} contains the admin-only Geoapify key`);
+        }
+      }
+    };
+    scanForGeoapifyKey(directory);
+  }
   const routeManifestFile = path.join(directory, staticRoutesPath.slice(1));
   const routeManifest = fs.existsSync(routeManifestFile)
     ? JSON.parse(fs.readFileSync(routeManifestFile, 'utf8'))
@@ -558,7 +656,7 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
     ...env,
     NODE_ENV: 'development',
     PORT: String(port),
-    SITE_URL: siteConfig.siteUrl,
+    SITE_URL: process.env.SITE_URL || siteConfig.siteUrl,
     BASE_URL: `http://localhost:${port}`,
     ADMIN_EMAILS: 'static-build@example.invalid',
     GOOGLE_CLIENT_ID: 'static-build-client.apps.googleusercontent.com',
@@ -572,13 +670,23 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
 
 async function buildStaticSite(configOverride) {
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
-  fs.rmSync(outputDirectory, { recursive: true, force: true });
+  const geoapifyKey = validateGeoapifyKey(process.env.GEOAPIFY_API_KEY);
+  fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   fs.mkdirSync(outputDirectory, { recursive: true });
 
   for (const directory of assetDirectories) {
     copyDirectory(path.join(sourceDirectory, directory), path.join(outputDirectory, 'assets', directory));
   }
-  copyAdminSite();
+  for (const file of [
+    'favicon.ico', 'favicon.svg', 'favicon-16x16.png', 'favicon-32x32.png',
+    'favicon-48x48.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png',
+    'icon-maskable-512.png'
+  ]) {
+    fs.copyFileSync(path.join(sourceDirectory, file), path.join(outputDirectory, file));
+  }
+  copyDirectory(path.join(sourceDirectory, 'og'), path.join(outputDirectory, 'og'));
+  fs.copyFileSync(path.join(root, 'data', 'brand-assets.json'), path.join(outputDirectory, 'brand-assets.json'));
+  copyAdminSite(geoapifyKey);
   fs.writeFileSync(
     path.join(outputDirectory, 'config.js'),
     `window.ISH_SUPABASE_CONFIG = ${JSON.stringify(supabaseConfig, null, 2)};\n`
@@ -601,6 +709,7 @@ async function buildStaticSite(configOverride) {
       env: environment,
       stdio: ['ignore', 'pipe', 'pipe']
     });
+    child.on('error', error => logs.push(`Temporary content server spawn error: ${error.message}\n`));
     child.stdout.on('data', chunk => logs.push(chunk.toString()));
     child.stderr.on('data', chunk => logs.push(chunk.toString()));
     const baseUrl = `http://localhost:${port}`;
@@ -679,7 +788,7 @@ async function buildStaticSite(configOverride) {
     writeOutputFile('data/nav.json', JSON.stringify(navigationConfig));
     writeOutputFile('health.txt', 'ok\n');
     writeOutputFile('version.txt', `${getBuildVersion()}\n`);
-    writeOutputFile('robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${siteConfig.siteUrl}/sitemap.xml\n`);
+    writeOutputFile('robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${(process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '')}/sitemap.xml\n`);
   } finally {
     if (child) {
       child.kill();
@@ -703,15 +812,36 @@ async function buildStaticSite(configOverride) {
     '/*',
     '  X-Content-Type-Options: nosniff',
     '  Referrer-Policy: strict-origin-when-cross-origin',
-    "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
+    "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
     '',
     '/admin-api/*',
     '  Cache-Control: no-store',
     '  X-Robots-Tag: noindex, nofollow',
-    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
+    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com https://api.geoapify.com https://photon.komoot.io; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
     '',
     '/config.js',
     '  Cache-Control: no-store',
+    '',
+    '/favicon.ico',
+    '  Cache-Control: public, max-age=86400',
+    '',
+    '/site.webmanifest',
+    '  Cache-Control: public, max-age=86400',
+    '',
+    '/favicon-*.png',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+    '/apple-touch-icon.png',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+    '/favicon.svg',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+    '/icon-*.png',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+    '/og/*',
+    '  Cache-Control: public, max-age=31536000, immutable',
     '',
     '',
     '/assets/*',
@@ -738,7 +868,7 @@ async function buildStaticSite(configOverride) {
     ''
   ].join('\n'));
 
-  const errors = auditPublishedSite(outputDirectory);
+  const errors = auditPublishedSite(outputDirectory, geoapifyKey);
   if (errors.length) throw new Error(`Static site has broken local references:\n${errors.join('\n')}`);
   return outputDirectory;
 }
@@ -752,4 +882,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { auditPublishedSite, buildStaticSite, pageFiles, validateSupabaseConfig };
+module.exports = { auditPublishedSite, buildStaticSite, pageFiles, validateGeoapifyKey, validateSupabaseConfig };

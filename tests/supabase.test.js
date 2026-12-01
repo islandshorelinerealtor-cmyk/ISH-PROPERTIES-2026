@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
 test('public listing queries enforce published status and use count/range with filters', async () => {
   const calls = [];
@@ -28,6 +29,7 @@ test('public listing queries enforce published status and use count/range with f
     lte(...args) { calls.push(['lte', ...args]); return this; },
     contains(...args) { calls.push(['contains', ...args]); return this; },
     or(...args) { calls.push(['or', ...args]); return this; },
+    ilike(...args) { calls.push(['ilike', ...args]); return this; },
     order(...args) { calls.push(['order', ...args]); return this; },
     range(...args) { calls.push(['range', ...args]); return this; },
     then(resolve, reject) { return Promise.resolve(response).then(resolve, reject); }
@@ -61,6 +63,7 @@ test('public listing queries enforce published status and use count/range with f
   assert.ok(calls.some(call => call[0] === 'eq' && call[1] === 'status' && call[2] === 'published'));
   assert.ok(calls.some(call => call[0] === 'gte' && call[1] === 'beds' && call[2] === 3));
   assert.ok(calls.some(call => call[0] === 'contains' && call[1] === 'features'));
+  assert.ok(calls.some(call => call[0] === 'ilike' && call[1] === 'location_search'));
   assert.ok(calls.some(call => call[0] === 'range' && call[1] === 40 && call[2] === 79));
   assert.ok(calls.some(call => call[0] === 'order' && call[1] === 'price' && call[2].ascending === false));
 });
@@ -80,13 +83,101 @@ test('property metadata safely escapes listing content and emits canonical share
     description: 'A <b>safe</b> home',
     images: ['javascript:alert(1)'],
     price: null
-  }, new URL('https://islandshoreline.org/property/test-home/'));
+  }, new URL('https://islandshoreline.org/property/test-home/'), { defaultShareImage: 'share.png' });
 
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /https:\/\/islandshoreline\.org\/property\/test-home\//);
   assert.match(html, /"@type":"RealEstateListing"/);
   assert.doesNotMatch(html, /javascript:alert/);
+});
+
+test('property structured data emits coordinates only for exact privacy', async () => {
+  const { __test__: workerTest } = await import('../worker/index.mjs');
+  const listing = {
+    title: 'Private listing',
+    description: 'A property',
+    lat: 6.4474,
+    lng: 3.4203,
+    location_privacy: 'approximate'
+  };
+  const approximate = workerTest.propertyMetadata('<html><head></head></html>', listing,
+    new URL('https://islandshoreline.org/property/private-listing/'), { defaultShareImage: 'share.png' });
+  const hidden = workerTest.propertyMetadata('<html><head></head></html>', {
+    ...listing,
+    location_privacy: 'hidden'
+  }, new URL('https://islandshoreline.org/property/private-listing/'), { defaultShareImage: 'share.png' });
+  const exact = workerTest.propertyMetadata('<html><head></head></html>', {
+    ...listing,
+    location_privacy: 'exact'
+  }, new URL('https://islandshoreline.org/property/exact-listing/'), { defaultShareImage: 'share.png' });
+
+  assert.doesNotMatch(approximate, /GeoCoordinates|6\.4474|3\.4203/);
+  assert.doesNotMatch(hidden, /GeoCoordinates|6\.4474|3\.4203/);
+  assert.match(exact, /"@type":"GeoCoordinates","latitude":6\.4474,"longitude":3\.4203/);
+});
+
+test('public location projection masks approximate and hidden coordinates and text', () => {
+  const module = { exports: {} };
+  vm.runInNewContext(read('server/listings.js'), {
+    module,
+    require: () => ({}),
+    Math
+  });
+  const project = module.exports.mapAdminListing;
+  const row = {
+    id: 'private-test-listing',
+    slug: 'private-test-listing',
+    status: 'Published',
+    created_at: '2026-01-01',
+    payload: JSON.stringify({
+      title: 'Private listing',
+      area: 'Banana Island',
+      city: 'Lagos',
+      state: 'Lagos',
+      address: 'Secret Street 12',
+      coordinates: { lat: 6.4474, lng: 3.4203 },
+      location_search: 'Secret Street 12 Lagos',
+      location_privacy: 'approximate'
+    })
+  };
+  const approximate = project(row);
+  const repeatedApproximate = project(row);
+  assert.notEqual(approximate.lat, 6.4474);
+  assert.notEqual(approximate.lng, 3.4203);
+  assert.equal(approximate.lat, repeatedApproximate.lat);
+  assert.equal(approximate.lng, repeatedApproximate.lng);
+  assert.equal(approximate.address, '');
+  assert.equal(approximate.location_search, undefined);
+  assert.equal(approximate.coordinates, undefined);
+  assert.equal(approximate.area, 'Banana Island');
+
+  const hidden = project({
+    ...row,
+    payload: JSON.stringify({ ...JSON.parse(row.payload), location_privacy: 'hidden' })
+  });
+  assert.equal(hidden.lat, null);
+  assert.equal(hidden.lng, null);
+  assert.equal(hidden.address, '');
+  assert.equal(hidden.area, '');
+  assert.equal(hidden.city, '');
+  assert.equal(hidden.state, '');
+  assert.equal(hidden.coordinates, undefined);
+});
+
+test('Supabase public location view is the only public listing read and hides private location data', () => {
+  const migration = read('supabase/listing-location-migration.sql');
+  const client = read('public/js/listings-data.js');
+  const worker = read('worker/index.mjs');
+  assert.match(migration, /create or replace view public\.listings_public/i);
+  assert.match(migration, /revoke select on public\.listings from anon/i);
+  assert.match(migration, /when l\.location_privacy = 'approximate'[\s\S]*?250/);
+  assert.match(migration, /when l\.location_privacy = 'hidden' then null/i);
+  assert.match(migration, /case when l\.location_privacy = 'exact' then l\.address/i);
+  assert.match(migration, /location_privacy <> 'hidden' then l\.city/i);
+  assert.match(client, /\.from\('listings_public'\)/);
+  assert.match(worker, /\/rest\/v1\/listings_public/);
+  assert.doesNotMatch(migration, /drop policy if exists listings_admin_(?:insert|update|delete)/i);
 });
 
 test('is_admin policy requires Google, verified email, allowlisting, and an active session', () => {

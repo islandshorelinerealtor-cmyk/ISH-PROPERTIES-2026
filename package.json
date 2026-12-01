@@ -7,13 +7,15 @@
   "scripts": {
     "start": "node server/index.js",
     "build": "npm run build:cloudflare",
-    "build:netlify": "node scripts/build-static-site.js netlify-site",
-    "build:cloudflare": "node scripts/build-static-site.js cloudflare-site",
+    "build:icons": "node scripts/generate-brand-assets.js",
+    "build:netlify": "npm run build:icons && node scripts/build-static-site.js netlify-site",
+    "build:cloudflare": "npm run build:icons && node scripts/build-static-site.js cloudflare-site",
     "dev:cloudflare": "wrangler dev --port 3000 --config wrangler.jsonc",
     "deploy:cloudflare": "wrangler deploy --config wrangler.jsonc",
     "admin:recover": "node scripts/create-admin-recovery.js",
     "seed": "node scripts/seed.js",
-    "test": "node --test"
+    "lint:admin": "eslint admin",
+    "test": "npm run build:icons && npm run lint:admin && node --test"
   },
   "engines": {
     "node": ">=20"
@@ -28,6 +30,7 @@
     "google-auth-library": "^11.3.4",
     "helmet": "^8.0.0",
     "leaflet": "1.9.4",
+    "leaflet.markercluster": "^2.0.0",
     "multer": "^2.0.2",
     "node-cron": "^3.0.3",
     "nodemailer": "^6.10.0",
@@ -38,6 +41,9 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "jsdom": "^31.0.1",
     "wrangler": "4.168.0"
   },
   "allowScripts": {

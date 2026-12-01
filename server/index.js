@@ -36,6 +36,7 @@ const {
   clearAdminSessionCookieOptions
 } = require('./session-config');
 const siteConfig = require('../data/site-config.json');
+const brandAssets = require('../data/brand-assets.json');
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -1000,7 +1001,7 @@ function renderListingSearch(query, action = '') {
   const types = [...new Set(getListings().map(item => item.type).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const selected = value => String(value || '');
   return `<form class="ish-listing-search" action="${escapeXml(action)}" method="get">
-    <label>Address, City, ZIP<input type="search" name="q" placeholder="Address, City, ZIP" value="${escapeXml(selected(query.q))}"></label>
+    <label>Location<input type="search" name="q" placeholder="Area, city or state" value="${escapeXml(selected(query.q))}"></label>
     <label>Price (₦)<span class="ish-range"><input type="number" name="minPrice" min="0" placeholder="Min" value="${escapeXml(selected(query.minPrice))}"><input type="number" name="maxPrice" min="0" placeholder="Max" value="${escapeXml(selected(query.maxPrice))}"></span></label>
     <label>Type<select name="type"><option value="">Any type</option>${types.map(type => `<option${query.type === type ? ' selected' : ''}>${escapeXml(type)}</option>`).join('')}</select></label>
     <label>Bedrooms<select name="beds"><option value="">Any</option>${[1, 2, 3, 4].map(count => `<option value="${count}"${String(query.beds || '') === String(count) ? ' selected' : ''}>${count}+</option>`).join('')}</select></label>
@@ -1028,12 +1029,14 @@ function renderClientLogos() {
   ).join('')}</ul>`;
 }
 function filterListings(items, query) {
+  const normalizeLocation = value => String(value || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase();
   let filtered = items.filter(item => {
-    const searchText = `${item.title || ''} ${item.location || ''} ${item.address || ''} ${item.area || ''}`.toLowerCase();
+    const searchText = normalizeLocation(`${item.address || ''} ${item.area || ''} ${item.city || ''} ${item.state || ''}`);
     const searchable = `${item.area || ''} ${item.location || ''}`.toLowerCase();
     const combined = `${item.amenities || ''} ${item.features || ''} ${item.description || ''}`.toLowerCase();
     const amount = Number(item.priceAmount || 0);
-    return (!query.q || searchText.includes(String(query.q).toLowerCase())) &&
+    return (!query.q || searchText.includes(normalizeLocation(query.q))) &&
       (!query.type || item.type === query.type) &&
       (!query.beds || Number(item.beds || 0) >= Number(query.beds)) &&
       (!query.baths || Number(item.baths || 0) >= Number(query.baths)) &&
@@ -1091,7 +1094,7 @@ function renderListingPage(html, req) {
         <div class="ish-mobile-map-toggle" role="group" aria-label="Choose results or map"><button type="button" data-map-view="list">List</button><button type="button" data-map-view="map">Map</button></div>
         <div id="ish-half-map-layout" class="ish-results-map-layout">
           <div id="ish-listing-results" class="ish-listing-results" aria-live="polite"><div class="ish-listing-skeleton" role="status">Loading properties...</div></div>
-          <div id="ish-map" class="ish-map-panel" aria-label="Property map" hidden></div>
+          <div class="ish-map-column"><button type="button" id="ish-search-map-area" class="button button-outline">Search this area</button><div id="ish-map" class="ish-map-panel" aria-label="Property map" hidden></div></div>
         </div>
         <nav id="ish-pagination" class="ish-pagination" aria-label="Property pages" hidden></nav>
         <div id="ish-listing-error" class="ish-listing-message" role="alert" hidden>Listings could not be loaded. Please try again later.</div>
@@ -1100,7 +1103,8 @@ function renderListingPage(html, req) {
   </section>
   <link rel="stylesheet" href="/css/listings.css">
   <link rel="stylesheet" href="/assets/css/leaflet.css">
-  <script defer src="/assets/js/leaflet.js"></script><script defer src="/js/listings-engine.js"></script>`;
+  <link rel="stylesheet" href="/assets/css/MarkerCluster.Default.css">
+  <script defer src="/assets/js/leaflet.js"></script><script defer src="/assets/js/leaflet.markercluster.js"></script><script defer src="/js/listings-engine.js"></script>`;
   html = html.replace(/<section class="page-title"[\s\S]*?<\/section>/i, banner => banner
     .replace(/<(?:div|h1) class="(?:h1 )?title">[\s\S]*?<\/(?:div|h1)>/i, `<h1 class="h1 title">${title}</h1>`)
     .replace(/<li>[^<]*<\/li>\s*<\/ul>/i, `<li>${title}</li></ul>`));
@@ -1120,7 +1124,7 @@ function renderPropertyPage(html) {
         <p id="ish-property-address"></p>
         <section><h2>Description</h2><div id="ish-property-description"></div></section>
         <div class="ish-property-lists"><section><h2>Amenities</h2><ul id="ish-property-amenities"></ul></section><section><h2>Features</h2><ul id="ish-property-features"></ul></section></div>
-        <section><h2>Location</h2><div id="ish-property-map" class="ish-map-panel"></div></section>
+        <section><h2>Location</h2><div id="ish-property-map" class="ish-map-panel"></div><a id="ish-property-directions" class="theme-btn btn-style-two" target="_blank" rel="noopener noreferrer" hidden>Get directions</a></section>
         <a class="theme-btn btn-style-one" href="#ish-property-enquiry" data-property-enquire-link>Enquire</a>
       </article><aside class="col-lg-4"><form id="ish-property-enquiry" class="ish-enquiry-form ish-property-enquiry-card" data-web3forms data-property-enquiry>
         <h2 class="h3" tabindex="-1">Enquire about this property</h2>
@@ -1368,6 +1372,7 @@ function renderListingDetails(html, listing) {
   const documents = Array.isArray(listing.documents) && listing.documents.length
     ? `<ul>${listing.documents.map(doc => `<li><a href="${escapeXml(safeMediaUrl(doc.url || doc))}" download>${escapeXml(doc.name || doc.title || 'Download document')}</a></li>`).join('')}</ul>`
     : '<p>Content coming soon.</p>';
+  const locationPrivacy = listing.location_privacy || 'exact';
   const building = listing.buildingDetails || listing.building || {};
   const buildingText = typeof building === 'string' ? building : Object.entries(building).map(([key, value]) => `${key}: ${value}`).join(' · ');
   const listingUrl = `${(process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '')}/property/${encodeURIComponent(listing.slug || '')}/`;
@@ -1378,13 +1383,13 @@ function renderListingDetails(html, listing) {
     url: listingUrl,
     description: String(listing.description || listing.excerpt || title).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
     image: gallery.map(safeMediaUrl),
-    address: {
+    ...(locationPrivacy !== 'hidden' ? { address: {
       '@type': 'PostalAddress',
       streetAddress: listing.address || '',
       addressLocality: listing.city || 'Lagos',
       addressCountry: 'NG'
-    },
-    ...(Number.isFinite(Number(listing.lat)) && Number.isFinite(Number(listing.lng)) ? {
+    } } : {}),
+    ...(locationPrivacy === 'exact' && Number.isFinite(Number(listing.lat)) && Number.isFinite(Number(listing.lng)) ? {
       geo: { '@type': 'GeoCoordinates', latitude: Number(listing.lat), longitude: Number(listing.lng) }
     } : {}),
     ...(listing.price != null && Number(listing.price) > 0 ? {
@@ -1464,7 +1469,7 @@ function serveCountryPage(kind, req, res, next) {
     if (titleEnd > 0 && footerStart > titleEnd) html = `${html.slice(0, titleStart)}${titleSection}${section}${html.slice(footerStart)}`;
     const baseTitle = country?.seoTitle || title;
     const description = country?.seoDescription || country?.summary || 'Content coming soon.';
-    res.type('html').send(setMeta(html, baseTitle, description, image, currentUrl(req)));
+    res.type('html').send(setMeta(html, baseTitle, description, '', currentUrl(req)));
   });
 }
 app.get('/citizenship/:slug', (req, res, next) => serveCountryPage('country-citizenship', req, res, next));
@@ -1721,6 +1726,27 @@ function formatPageTitle(title) {
   const shortened = pageName.length > available ? `${pageName.slice(0, available - 1).trimEnd()}…` : pageName;
   return `${shortened}${suffix}`;
 }
+async function getBlogShareImage(post) {
+  const source = typeof post.featuredImage === 'string' ? post.featuredImage : '';
+  if (!source) return '';
+  const declaredWidth = Number(post.featuredImageWidth || post.featuredImageDimensions?.width);
+  if (Number.isFinite(declaredWidth)) return declaredWidth >= 600 ? safeMediaUrl(source) : '';
+
+  const safeUrl = safeMediaUrl(source);
+  if (!safeUrl.startsWith('/') || safeUrl.startsWith('//')) return '';
+  const relativePath = safeUrl.replace(/^\/+/, '');
+  const candidates = [
+    path.resolve(siteDirectory, relativePath),
+    path.resolve(uploadDirectory, relativePath.replace(/^uploads[\\/]/, ''))
+  ];
+  const imagePath = candidates.find(candidate =>
+    (candidate.startsWith(`${siteDirectory}${path.sep}`) || candidate.startsWith(`${uploadDirectory}${path.sep}`)) &&
+    fs.existsSync(candidate)
+  );
+  if (!imagePath) return '';
+  const metadata = await sharp(imagePath).metadata();
+  return metadata.width >= 600 ? safeUrl : '';
+}
 function renderSidebarContact() {
   const links = [
     ['Facebook', 'https://www.facebook.com/ISHproperties', '<path fill="currentColor" d="M13.5 21v-8.2h2.8l.4-3.2h-3.2V7.5c0-.9.3-1.6 1.6-1.6h1.7V3.1c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3v2.3H7.3v3.2h2.8V21h3.4z"/>'],
@@ -1733,14 +1759,34 @@ function renderSidebarContact() {
 }
 function setMeta(html, title, description, image, url, options = {}) {
   const pageTitle = formatPageTitle(title);
-  const plainDescription = String(description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  const metaDescription = plainDescription.length > 160 ? `${plainDescription.slice(0, 157).trimEnd()}...` : plainDescription;
+  const plainDescription = String(description || `Explore ${title || 'ISH Properties'} with ISH Properties.`)
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const metaDescription = plainDescription.length > 155 ? `${plainDescription.slice(0, 152).trimEnd()}...` : plainDescription;
   const baseUrl = (process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '');
   const requestPath = (() => {
     try { return new URL(url || '/', 'http://localhost').pathname; }
     catch { return '/'; }
   })();
   const canonicalUrl = `${baseUrl}${requestPath === '/' ? '/' : requestPath}`;
+  const defaultImage = new URL(`/og/${brandAssets.defaultShareImage}`, baseUrl).href;
+  const imageUrl = (() => {
+    try {
+      const parsed = new URL(image || defaultImage, baseUrl);
+      return parsed.protocol === 'https:' ? parsed.href : defaultImage;
+    } catch {
+      return defaultImage;
+    }
+  })();
+  const imageType = options.imageType || (imageUrl.toLowerCase().split(/[?#]/)[0].endsWith('.webp')
+    ? 'image/webp'
+    : imageUrl.toLowerCase().split(/[?#]/)[0].endsWith('.jpg') || imageUrl.toLowerCase().split(/[?#]/)[0].endsWith('.jpeg')
+      ? 'image/jpeg'
+      : 'image/png');
+  const imageWidth = options.imageWidth || 1200;
+  const imageHeight = options.imageHeight || 630;
+  const imageAlt = options.imageAlt || (requestPath.startsWith('/property/')
+    ? `${title} property listing`
+    : 'ISH Properties — Island Shoreline real estate');
   const publicConfig = JSON.stringify({
     siteUrl: baseUrl,
     analytics: { gtmId: process.env.GTM_ID || siteConfig.analytics.gtmId },
@@ -1785,16 +1831,22 @@ function setMeta(html, title, description, image, url, options = {}) {
   const additions = [
     `<meta name="description" content="${escapeXml(metaDescription)}">`,
     `<link rel="canonical" href="${escapeXml(canonicalUrl)}">`,
+    '<meta property="og:site_name" content="ISH Properties">',
+    '<meta property="og:locale" content="en_NG">',
     `<meta property="og:title" content="${escapeXml(pageTitle)}">`,
     `<meta property="og:description" content="${escapeXml(metaDescription)}">`,
-    `<meta property="og:type" content="${/^\/blog\/[^/]+\/?$/.test(requestPath) ? 'article' : 'website'}">`,
+    `<meta property="og:type" content="${options.type || (/^\/blog\/[^/]+\/?$/.test(requestPath) ? 'article' : 'website')}">`,
     `<meta property="og:url" content="${escapeXml(canonicalUrl)}">`,
-    `<meta property="og:image" content="${escapeXml(new URL(image || '/images/ish-properties-social.png', baseUrl).href)}">`,
-    `<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">`,
+    `<meta property="og:image" content="${escapeXml(imageUrl)}">`,
+    `<meta property="og:image:secure_url" content="${escapeXml(imageUrl)}">`,
+    `<meta property="og:image:width" content="${imageWidth}"><meta property="og:image:height" content="${imageHeight}">`,
+    `<meta property="og:image:type" content="${imageType}">`,
+    `<meta property="og:image:alt" content="${escapeXml(imageAlt)}">`,
     `<meta name="twitter:card" content="summary_large_image">`,
     `<meta name="twitter:title" content="${escapeXml(pageTitle)}">`,
     `<meta name="twitter:description" content="${escapeXml(metaDescription)}">`,
-    `<meta name="twitter:image" content="${escapeXml(new URL(image || '/images/ish-properties-social.png', baseUrl).href)}">`,
+    `<meta name="twitter:image" content="${escapeXml(imageUrl)}">`,
+    `<meta name="twitter:image:alt" content="${escapeXml(imageAlt)}">`,
     ...(options.noindex || requestPath === '/404.html' ? ['<meta name="robots" content="noindex, nofollow">'] : [])
   ].join('');
   const organizationJsonLd = JSON.stringify({
@@ -1806,6 +1858,13 @@ function setMeta(html, title, description, image, url, options = {}) {
         name: siteConfig.business.name,
         alternateName: siteConfig.business.brand,
         url: baseUrl,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${baseUrl}/icon-512.png`,
+          width: 512,
+          height: 512
+        },
+        image: defaultImage,
         description: 'Nigeria real estate brokerage providing property sales, investment advisory, property development and estate management.',
         foundingDate: '2016',
         telephone: siteConfig.business.phoneLink,
@@ -1897,7 +1956,9 @@ function setMeta(html, title, description, image, url, options = {}) {
   html = html.replace(/<base\b[^>]*>/gi, '');
   if (/<html\b[^>]*\blang=/i.test(html)) html = html.replace(/(<html\b[^>]*\blang=")[^"]*(")/i, '$1en-NG$2');
   else html = html.replace(/<html\b([^>]*)>/i, '<html$1 lang="en-NG">');
-  html = html.replace(/<head>/i, `<head><base href="/"><link rel="stylesheet" href="/css/site-enhancements.css?v=${siteEnhancementsVersion}"><link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="#d4a10a">`);
+  html = html.replace(/<link\b(?=[^>]*\brel=["'][^"']*(?:icon|manifest)[^"']*["'])[^>]*>/gi, '')
+    .replace(/<meta\b(?=[^>]*\bname=["']theme-color["'])[^>]*>/gi, '');
+  html = html.replace(/<head>/i, `<head><base href="/"><link rel="stylesheet" href="/css/site-enhancements.css?v=${siteEnhancementsVersion}"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="${brandAssets.themeColor}">`);
   html = html.replace(/<\/head>/i, `<script>window.ISH_SITE_CONFIG=${publicConfig};</script><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script><script defer src="/config.js"></script><script defer src="/js/supabase-client.js"></script><script defer src="/js/listings-data.js"></script><script defer src="/js/brochures-data.js"></script></head>`);
   html = html.replace(/<!-- TODO: add company email -->/gi,
     `<div class="list-info"><span>Email: </span><a class="ish-business-email" href="mailto:${escapeXml(siteConfig.business.email)}">${escapeXml(siteConfig.business.email)}</a></div>`);
@@ -2036,24 +2097,32 @@ app.get(['/blog/:slug', '/blog/:slug.html'], (req, res, next) => {
   const row = db.prepare("SELECT * FROM content WHERE kind='post' AND slug=? AND status='Published' AND deleted_at IS NULL").get(slug);
   if (!row) return serveNotFound(req, res, next);
   const post = JSON.parse(row.payload);
-  fs.readFile(path.join(siteDirectory, 'news-details.html'), 'utf8', (error, html) => {
+  fs.readFile(path.join(siteDirectory, 'news-details.html'), 'utf8', async (error, html) => {
     if (error) return next(error);
-    const base = '<base href="/">';
-    html = html.replace(/<head>/i, `<head>${base}`);
-    html = renderBlogDetail(html, post);
-    let rendered = setMeta(html, post.seoTitle || post.title, post.seoDescription || post.excerpt, post.featuredImage, currentUrl(req));
-    const article = JSON.stringify({
-      '@context': 'https://schema.org',
-      '@type': 'Article',
-      headline: post.title,
-      description: String(post.excerpt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
-      author: { '@type': 'Organization', name: post.author || siteConfig.business.name },
-      datePublished: post.publishAt || post.date || undefined,
-      image: post.featuredImage ? new URL(safeMediaUrl(post.featuredImage), process.env.SITE_URL || siteConfig.siteUrl).href : undefined,
-      mainEntityOfPage: currentUrl(req)
-    }).replace(/</g, '\\u003c');
-    rendered = rendered.replace('</head>', `<script type="application/ld+json">${article}</script></head>`);
-    res.type('html').send(rendered);
+    try {
+      const base = '<base href="/">';
+      html = html.replace(/<head>/i, `<head>${base}`);
+      html = renderBlogDetail(html, post);
+      const shareImage = await getBlogShareImage(post);
+      let rendered = setMeta(html, post.seoTitle || post.title, post.seoDescription || post.excerpt, shareImage, currentUrl(req), {
+        type: 'article',
+        imageAlt: post.title || 'ISH Properties article'
+      });
+      const article = JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'Article',
+        headline: post.title,
+        description: String(post.excerpt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
+        author: { '@type': 'Organization', name: post.author || siteConfig.business.name },
+        datePublished: post.publishAt || post.date || undefined,
+        image: new URL(shareImage || `/og/${brandAssets.defaultShareImage}`, process.env.SITE_URL || siteConfig.siteUrl).href,
+        mainEntityOfPage: currentUrl(req)
+      }).replace(/</g, '\\u003c');
+      rendered = rendered.replace('</head>', `<script type="application/ld+json">${article}</script></head>`);
+      res.type('html').send(rendered);
+    } catch (renderError) {
+      next(renderError);
+    }
   });
 });
 app.get(['/property/:slug', '/listing/:slug', '/listings/:slug', '/listings/:slug.html'], (req, res, next) => {

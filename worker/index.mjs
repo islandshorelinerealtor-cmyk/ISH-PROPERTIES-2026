@@ -1,10 +1,10 @@
-const SITE_URL = 'https://islandshoreline.org';
-const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
+const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
 const LISTING_COLUMNS = [
   'id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths',
-  'half_baths', 'area', 'lot_size', 'floors', 'type', 'category', 'labels',
-  'amenities', 'features', 'images', 'address', 'lat', 'lng', 'created_at',
-  'updated_at', 'status'
+  'half_baths', 'area_sqft', 'area', 'lot_size', 'floors', 'type', 'category', 'labels',
+  'amenities', 'features', 'images', 'address', 'city', 'state', 'country',
+  'lat', 'lng', 'location_precision', 'location_privacy', 'location_search',
+  'created_at', 'updated_at', 'status'
 ].join(',');
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -62,7 +62,7 @@ async function getPublishedListing(config, slug) {
     status: 'eq.published',
     limit: '1'
   });
-  const response = await supabaseRequest(config, '/rest/v1/listings', `?${search}`);
+  const response = await supabaseRequest(config, '/rest/v1/listings_public', `?${search}`);
   if (!response.ok) throw new Error(`Supabase listing request failed (${response.status}).`);
   const rows = await response.json();
   return rows[0] || null;
@@ -78,7 +78,7 @@ async function getPublishedListings(config, columns = LISTING_COLUMNS) {
       limit: '1000',
       offset: String(offset)
     });
-    const response = await supabaseRequest(config, '/rest/v1/listings', `?${search}`);
+    const response = await supabaseRequest(config, '/rest/v1/listings_public', `?${search}`);
     if (!response.ok) throw new Error(`Supabase listings request failed (${response.status}).`);
     const rows = await response.json();
     results.push(...rows);
@@ -90,6 +90,16 @@ async function getSnapshot(request, env) {
   const response = await env.ASSETS.fetch(new Request(new URL('/ish-static-api.json', request.url)));
   if (!response.ok) throw new Error('The static content snapshot is unavailable.');
   return response.json();
+}
+
+async function getBrandAssets(request, env) {
+  const response = await env.ASSETS.fetch(new Request(new URL('/brand-assets.json', request.url)));
+  if (!response.ok) throw new Error('The brand asset configuration is unavailable.');
+  const config = await response.json();
+  if (typeof config.defaultShareImage !== 'string' || !/^og-default-v\d+\.png$/.test(config.defaultShareImage)) {
+    throw new Error('The default share image configuration is invalid.');
+  }
+  return config;
 }
 
 async function serveApi(request, env, pathname) {
@@ -127,25 +137,43 @@ async function serveApi(request, env, pathname) {
   }
 }
 
-function propertyMetadata(html, listing, requestUrl) {
-  const title = listing.title || 'Property details';
-  const description = String(listing.description || listing.excerpt || '')
-    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+function propertyMetadata(html, listing, requestUrl, brandAssets) {
+  const rawTitle = String(listing.title || 'Property details');
+  const titleSuffix = ' | ISH Properties';
+  const title = rawTitle.length + titleSuffix.length > 60
+    ? `${rawTitle.slice(0, 59 - titleSuffix.length).trimEnd()}…`
+    : rawTitle;
+  const pageTitle = `${title}${titleSuffix}`;
+  const description = String(listing.description || listing.excerpt || 'View this property listing from ISH Properties in Nigeria.')
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const metaDescription = description.length > 155 ? `${description.slice(0, 152).trimEnd()}...` : description;
+  const siteUrl = requestUrl.origin;
+  const defaultImage = new URL(`/og/${brandAssets.defaultShareImage}`, siteUrl).href;
   const image = (listing.images || []).find(value => {
     try {
       return typeof value === 'string' && new URL(value).protocol === 'https:';
     } catch {
       return false;
     }
-  }) || '';
-  const canonical = new URL(requestUrl.pathname, SITE_URL).href;
+  }) || defaultImage;
+  const imagePath = new URL(image).pathname.toLowerCase();
+  const imageType = imagePath.endsWith('.webp')
+    ? 'image/webp'
+    : imagePath.endsWith('.jpg') || imagePath.endsWith('.jpeg')
+      ? 'image/jpeg'
+      : 'image/png';
+  const canonical = new URL(requestUrl.pathname, siteUrl).href;
   const structured = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'RealEstateListing',
-    name: title,
+    name: rawTitle,
     url: canonical,
-    description,
+    description: metaDescription,
     image: image ? [image] : undefined,
+    ...(listing.location_privacy === 'exact' && Number.isFinite(Number(listing.lat)) &&
+      Number.isFinite(Number(listing.lng)) ? {
+      geo: { '@type': 'GeoCoordinates', latitude: Number(listing.lat), longitude: Number(listing.lng) }
+    } : {}),
     ...(listing.price != null ? {
       offers: {
         '@type': 'Offer',
@@ -155,15 +183,28 @@ function propertyMetadata(html, listing, requestUrl) {
       }
     } : {})
   }).replace(/</g, '\\u003c');
+  const imageAlt = `${rawTitle} property listing`;
   const tags = [
-    `<title>${escapeHtml(title)} | Island Shoreline Property Ltd</title>`,
-    `<meta name="description" content="${escapeHtml(description)}">`,
+    `<title>${escapeHtml(pageTitle)}</title>`,
+    `<meta name="description" content="${escapeHtml(metaDescription)}">`,
     `<link rel="canonical" href="${escapeHtml(canonical)}">`,
-    `<meta property="og:title" content="${escapeHtml(title)}">`,
-    `<meta property="og:description" content="${escapeHtml(description)}">`,
+    `<meta property="og:site_name" content="ISH Properties">`,
+    `<meta property="og:locale" content="en_NG">`,
+    `<meta property="og:title" content="${escapeHtml(pageTitle)}">`,
+    `<meta property="og:description" content="${escapeHtml(metaDescription)}">`,
     `<meta property="og:url" content="${escapeHtml(canonical)}">`,
-    `<meta property="og:type" content="article">`,
-    image ? `<meta property="og:image" content="${escapeHtml(image)}">` : '',
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:image" content="${escapeHtml(image)}">`,
+    `<meta property="og:image:secure_url" content="${escapeHtml(image)}">`,
+    '<meta property="og:image:width" content="1200">',
+    '<meta property="og:image:height" content="630">',
+    `<meta property="og:image:type" content="${imageType}">`,
+    `<meta property="og:image:alt" content="${escapeHtml(imageAlt)}">`,
+    '<meta name="twitter:card" content="summary_large_image">',
+    `<meta name="twitter:title" content="${escapeHtml(pageTitle)}">`,
+    `<meta name="twitter:description" content="${escapeHtml(metaDescription)}">`,
+    `<meta name="twitter:image" content="${escapeHtml(image)}">`,
+    `<meta name="twitter:image:alt" content="${escapeHtml(imageAlt)}">`,
     `<script type="application/ld+json">${structured}</script>`
   ].join('');
   const cleaned = html
@@ -179,13 +220,17 @@ async function serveProperty(request, env, slug) {
   const template = await env.ASSETS.fetch(new Request(new URL('/property.html', request.url)));
   if (!template.ok) return new Response('Property page unavailable.', { status: 503 });
   const config = await getSupabaseConfig(request, env);
-  if (!config) return template;
   const cacheKey = new Request(new URL(`/__property-cache/${encodeURIComponent(slug)}`, request.url));
   const cached = await caches.default.match(cacheKey);
   if (cached) return cached;
 
   try {
-    const listing = await getPublishedListing(config, slug);
+    const snapshot = config ? null : await getSnapshot(request, env);
+    const listing = config
+      ? await getPublishedListing(config, slug)
+      : (snapshot['/api/public/listings'] || []).find(item =>
+        item.slug === slug && String(item.status || '').toLowerCase() === 'published'
+      );
     if (!listing) {
       const notFound = await env.ASSETS.fetch(new Request(new URL('/404.html', request.url)));
       return new Response(notFound.body, {
@@ -197,7 +242,8 @@ async function serveProperty(request, env, slug) {
         }
       });
     }
-    const html = propertyMetadata(await template.text(), listing, new URL(request.url));
+    const brandAssets = await getBrandAssets(request, env);
+    const html = propertyMetadata(await template.text(), listing, new URL(request.url), brandAssets);
     const response = new Response(html, {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
@@ -210,18 +256,22 @@ async function serveProperty(request, env, slug) {
     await caches.default.put(cacheKey, response.clone());
     return response;
   } catch {
-    return template;
+    return new Response('Property details are temporarily unavailable.', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+    });
   }
 }
 
 async function servePropertySitemap(request, env) {
   const fallback = () => env.ASSETS.fetch(new Request(new URL('/sitemap-properties.xml', request.url)));
+  const siteUrl = new URL(request.url).origin;
   const config = await getSupabaseConfig(request, env);
   if (!config) return fallback();
   try {
     const listings = await getPublishedListings(config, 'slug,updated_at');
     const entries = listings.map(listing => {
-      const loc = `${SITE_URL}/property/${encodeURIComponent(listing.slug)}/`;
+      const loc = `${siteUrl}/property/${encodeURIComponent(listing.slug)}/`;
       const lastmod = listing.updated_at ? `<lastmod>${escapeHtml(new Date(listing.updated_at).toISOString())}</lastmod>` : '';
       return `<url><loc>${escapeHtml(loc)}</loc>${lastmod}</url>`;
     }).join('');
@@ -231,6 +281,23 @@ async function servePropertySitemap(request, env) {
   } catch {
     return fallback();
   }
+}
+
+async function rewriteRequestOrigin(response, request, pathname) {
+  const contentType = response.headers.get('Content-Type') || '';
+  if (!contentType.includes('text/html') && pathname !== '/robots.txt') return response;
+  const origin = new URL(request.url).origin;
+  let body = await response.text();
+  for (const source of ['https://islandshoreline.org', 'https://www.islandshoreline.org']) {
+    body = body.replaceAll(source, origin);
+  }
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
 }
 
 async function serveStatic(request, env, pathname) {
@@ -246,16 +313,17 @@ async function serveStatic(request, env, pathname) {
     const target = manifest.routes?.[pathname];
     if (target) {
       const asset = await env.ASSETS.fetch(new Request(new URL(target, request.url)));
-      if (asset.ok) return asset;
+      if (asset.ok) return rewriteRequestOrigin(asset, request, pathname);
     }
   }
   const direct = await env.ASSETS.fetch(request);
-  if (direct.status !== 404) return direct;
+  if (direct.status !== 404) return rewriteRequestOrigin(direct, request, pathname);
   const notFound = await env.ASSETS.fetch(new Request(new URL('/404.html', request.url)));
-  return new Response(notFound.body, {
+  const response = new Response(notFound.body, {
     status: 404,
     headers: { 'Content-Type': 'text/html; charset=utf-8' }
   });
+  return rewriteRequestOrigin(response, request, pathname);
 }
 
 export async function handleRequest(request, env) {

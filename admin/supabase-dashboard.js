@@ -19,6 +19,7 @@
   let currentStatus = 'all';
   let currentSearch = '';
   let selectedIds = new Set();
+  let locationReview = [];
   let idleTimer;
   let editorMap;
   let saving = false;
@@ -53,19 +54,13 @@
     }
     return number;
   };
-  const hasValidCoordinates = (lat, lng) => {
-    if (lat == null || lng == null || String(lat).trim() === '' || String(lng).trim() === '') return false;
-    const latitude = Number(lat);
-    const longitude = Number(lng);
-    return Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 &&
-      Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
-  };
+  const hasValidCoordinates = (lat, lng) => window.ISHLocationGeocoder.hasValidCoordinates(lat, lng);
   const numericField = (formData, name, integer = false) => {
     const raw = String(formData.get(name) || '').trim();
     if (!raw) return null;
     const value = Number(raw);
     if (!Number.isFinite(value) || (!['lat', 'lng'].includes(name) && value < 0) || (integer && !Number.isInteger(value))) {
-      throw new Error(`${name.replace(/_/g, ' ')} must be a non-negative ${integer ? 'whole number' : 'number'}.`);
+      throw new Error(`${name.replace(/_/g, ' ')} must be a valid ${integer ? 'whole number' : 'number'}.`);
     }
     return value;
   };
@@ -363,7 +358,7 @@
         <td><div class="listing-admin-property">${propertyImage(row)}<div><strong>${escapeHtml(row.title || 'Untitled listing')}</strong><small>/${escapeHtml(row.slug || '')}/</small></div></div></td>
         <td>${escapeHtml(formatPrice(row.price))}</td>
         <td>${escapeHtml(row.type || '—')}</td>
-        <td><span class="badge ${row.status === 'published' ? 'badge-published' : 'badge-draft'}">${escapeHtml(row.status)}</span>${hasValidCoordinates(row.lat, row.lng) ? '' : '<span class="badge badge-location-missing">No map location</span>'}</td>
+        <td><span class="badge ${row.status === 'published' ? 'badge-published' : 'badge-draft'}">${escapeHtml(row.status)}</span>${hasValidCoordinates(row.lat, row.lng) ? '' : '<span class="badge badge-location-missing">No location</span>'}</td>
         <td>${row.updated_at ? escapeHtml(new Date(row.updated_at).toLocaleDateString()) : '—'}</td>
         <td><div class="listing-row-actions">
           <button class="button button-outline" type="button" data-action="edit" data-id="${escapeHtml(row.id)}">Edit</button>
@@ -375,6 +370,112 @@
     }
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     $('#listing-pagination').innerHTML = `<span>Page ${currentPage} of ${pages} · ${total} listings</span><div><button class="button button-outline" type="button" data-action="page" data-page="${Math.max(1, currentPage - 1)}"${currentPage <= 1 ? ' disabled' : ''}>Previous</button> <button class="button button-outline" type="button" data-action="page" data-page="${Math.min(pages, currentPage + 1)}"${currentPage >= pages ? ' disabled' : ''}>Next</button></div>`;
+  }
+
+  function renderLocationReview() {
+    const panel = $('#location-review');
+    if (!panel) return;
+    panel.hidden = !locationReview.length;
+    if (!locationReview.length) {
+      panel.replaceChildren();
+      return;
+    }
+    panel.innerHTML = `<div class="panel-header"><div><h2>Location review</h2><p class="muted">Nothing is written until you approve a result. Listings with manually set coordinates are skipped.</p></div><div class="button-row"><button type="button" class="button button-outline" data-action="approve-high-precision">Approve exact matches</button><button type="button" class="button button-outline" data-action="clear-location-review">Clear review</button></div></div><div class="table-wrap"><table><thead><tr><th>Listing</th><th>Result</th><th>Precision</th><th>Provider</th><th>Review</th></tr></thead><tbody>${locationReview.map((item, index) => `<tr><td>${escapeHtml(item.title)}</td><td>${escapeHtml(item.result?.label || item.message || 'No result')}</td><td>${escapeHtml(item.result?.precision || '—')}</td><td>${escapeHtml(item.result?.source || '—')}</td><td>${item.result ? `<button type="button" class="button button-outline" data-action="approve-location" data-review-index="${index}">Approve</button>` : escapeHtml(item.message)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+
+  async function findMissingLocations(token = viewGeneration) {
+    const chosenIds = [...selectedIds];
+    let query = clientFor().from('listings').select('id,title,address,area,city,state,country,lat,lng,geocode_source')
+      .or('lat.is.null,lng.is.null');
+    if (chosenIds.length) query = query.in('id', chosenIds);
+    const { data, error } = await query;
+    if (error) throw error;
+    const candidates = (data || []).filter(row =>
+      !hasValidCoordinates(row.lat, row.lng) && row.geocode_source !== 'manual'
+    );
+    if (!candidates.length) {
+      showNotice('No eligible listings without coordinates were found.', 'warning');
+      return;
+    }
+    locationReview = [];
+    const panel = $('#location-review');
+    panel.hidden = false;
+    for (let index = 0; index < candidates.length; index += 1) {
+      if (!isCurrentView(token)) return;
+      const listing = candidates[index];
+      const addressText = [listing.address, listing.area, listing.city, listing.state, listing.country]
+        .filter(Boolean).join(', ');
+      try {
+        const result = await window.ISHLocationGeocoder.search(
+          addressText,
+          window.ISH_GEOAPIFY_CONFIG?.apiKey,
+          'NG'
+        );
+        locationReview.push({
+          id: listing.id,
+          title: listing.title || 'Untitled listing',
+          address: addressText,
+          result: result.results[0] || null,
+          message: result.results.length ? '' : 'No result'
+        });
+      } catch (error) {
+        locationReview.push({
+          id: listing.id,
+          title: listing.title || 'Untitled listing',
+          address: addressText,
+          result: null,
+          message: error.code === 'missing-key' ? 'Geoapify key is missing' : 'Search failed'
+        });
+      }
+      if (panel) {
+        panel.hidden = false;
+        panel.textContent = `Checking ${index + 1} of ${candidates.length} listings. Results will be held for review.`;
+      }
+      if (index < candidates.length - 1) await new Promise(resolve => window.setTimeout(resolve, 1000));
+    }
+    if (!isCurrentView(token)) return;
+    renderLocationReview();
+    showNotice(`${locationReview.length} location result(s) are ready for review. No coordinates were saved.`, 'success');
+  }
+
+  async function approveLocationReview(index, token = viewGeneration) {
+    const item = locationReview[index];
+    if (!item?.result) return;
+    const { data: current, error: readError } = await clientFor().from('listings')
+      .select('lat,lng,geocode_source,address,area,city,state,country')
+      .eq('id', item.id).single();
+    if (readError) throw readError;
+    if (hasValidCoordinates(current.lat, current.lng) || current.geocode_source === 'manual') {
+      locationReview.splice(index, 1);
+      renderLocationReview();
+      showNotice('This listing now has manually set coordinates and was not overwritten.', 'warning');
+      return;
+    }
+    const result = item.result;
+    const { data: updated, error } = await clientFor().from('listings').update({
+      lat: result.lat,
+      lng: result.lng,
+      address: current.address || result.label,
+      area: current.area || result.area,
+      city: current.city || result.city,
+      state: current.state || result.state,
+      country: current.country || result.country || 'Nigeria',
+      location_precision: result.precision,
+      location_privacy: 'exact',
+      geocode_source: result.source,
+      geocoded_at: new Date().toISOString()
+    }).eq('id', item.id).is('lat', null).is('lng', null)
+      .or('geocode_source.is.null,geocode_source.neq.manual').select('id').maybeSingle();
+    if (error) throw error;
+    if (!updated) {
+      locationReview.splice(index, 1);
+      renderLocationReview();
+      showNotice('This listing changed while you were reviewing it; no coordinates were overwritten.', 'warning');
+      return;
+    }
+    locationReview.splice(index, 1);
+    renderLocationReview();
+    if (isCurrentView(token)) showNotice('Reviewed coordinates saved. Check the pin on the map before publishing.', 'success');
   }
 
   async function loadListings(token = viewGeneration) {
@@ -403,9 +504,10 @@
     selectedIds = new Set();
     view.innerHTML = `<section class="panel">
       <div class="panel-header"><div><h2>Property listings</h2><p class="muted">Public pages show only published listings. Use Publish on a draft, or choose Published when adding or editing a listing.</p></div><button class="button button-primary" type="button" data-action="listing-new">Add listing</button></div>
-      <div class="button-row"><button class="button button-outline" type="button" data-action="export-json">Export listings (JSON)</button><button class="button button-outline" type="button" data-action="export-csv">Export listings (CSV)</button><label class="button button-outline" for="import-listings-file">Import listings (JSON)</label><input id="import-listings-file" type="file" accept="application/json,.json" hidden></div>
+      <div class="button-row"><button class="button button-outline" type="button" data-action="export-json">Export listings (JSON)</button><button class="button button-outline" type="button" data-action="export-csv">Export listings (CSV)</button><label class="button button-outline" for="import-listings-file">Import listings (JSON or CSV)</label><input id="import-listings-file" type="file" accept="application/json,.json,text/csv,.csv" hidden><button class="button button-outline" type="button" data-action="bulk-find-missing">Find missing locations</button></div>
       <div class="toolbar listing-toolbar"><input id="listing-search" type="search" placeholder="Search by title" aria-label="Search listings" value="${escapeHtml(currentSearch)}"><label>Status<select id="listing-status"><option value="all">All listings</option><option value="published">Published</option><option value="draft">Drafts</option></select></label><div class="button-row"><button class="button button-outline" type="button" data-action="bulk-publish">Publish selected</button><button class="button button-outline" type="button" data-action="bulk-draft">Unpublish selected</button><button class="button button-danger" type="button" data-action="bulk-delete">Delete selected</button></div></div>
       <div class="table-wrap"><table class="listing-admin-table"><thead><tr><th><input type="checkbox" aria-label="Select all visible listings" data-select-all></th><th>Property</th><th>Price</th><th>Type</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead><tbody id="listing-table-body"></tbody></table></div>
+      <section id="location-review" class="panel" aria-live="polite" hidden></section>
       <div id="listing-pagination" class="listing-pages"></div>
     </section>`;
     $('#listing-status').value = currentStatus;
@@ -482,20 +584,25 @@
         ${inputField('Bedrooms', 'beds', record?.beds ?? '', { type: 'number', attrs: 'min="0" step="1"' })}
         ${inputField('Bathrooms', 'baths', record?.baths ?? '', { type: 'number', attrs: 'min="0" step="1"' })}
         ${inputField('Half baths', 'half_baths', record?.half_baths ?? '', { type: 'number', attrs: 'min="0" step="1"' })}
-        ${inputField('Area (sq ft)', 'area', record?.area ?? '', { type: 'number', attrs: 'min="0" step="0.01"' })}
+        ${inputField('Neighborhood / area', 'area', record?.area || '', { attrs: 'maxlength="160"' })}
+        ${inputField('Property size (sq ft)', 'area_sqft', record?.area_sqft ?? '', { type: 'number', attrs: 'min="0" step="0.01"' })}
         ${inputField('Lot size', 'lot_size', record?.lot_size ?? '', { type: 'number', attrs: 'min="0" step="0.01"' })}
         ${inputField('Floors', 'floors', record?.floors ?? '', { type: 'number', attrs: 'min="0" step="1"' })}
-        ${inputField('Address', 'address', record?.address || '', { wide: true, attrs: 'maxlength="500"' })}
+        ${inputField('Street address', 'address', record?.address || '', { wide: true, attrs: 'maxlength="500"' })}
+        ${inputField('City', 'city', record?.city || '', { attrs: 'maxlength="120"' })}
+        ${inputField('State', 'state', record?.state || '', { attrs: 'maxlength="120"' })}
+        <div class="field"><label>Country<select name="country"><option value="Nigeria"${!record?.country || record?.country === 'Nigeria' ? ' selected' : ''}>Nigeria</option></select></label></div>
         ${inputField('Labels (comma or newline separated)', 'labels', (record?.labels || []).join(', '), { textarea: true })}
         ${inputField('Amenities (comma or newline separated)', 'amenities', (record?.amenities || []).join(', '), { textarea: true })}
         ${inputField('Features (comma or newline separated)', 'features', (record?.features || []).join(', '), { textarea: true })}
         <div class="field wide location-search-field">
-          <label for="listing-location-search">Address / location</label>
-          <input id="listing-location-search" type="search" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="listing-location-suggestions" value="${escapeHtml(record?.address || '')}" placeholder="Search an address, estate or landmark">
+          <label for="listing-location-search">Find location</label>
+          <div class="location-search-controls"><input id="listing-location-search" type="search" autocomplete="off" value="${escapeHtml([record?.address, record?.area, record?.city, record?.state].filter(Boolean).join(', '))}" placeholder="Enter an address, estate or landmark"><button id="listing-location-search-button" class="button button-outline" type="button">Find location</button></div>
           <div id="listing-location-suggestions" class="location-suggestions" role="listbox" hidden></div>
-          <small id="listing-location-message" role="status" aria-live="polite">Search by address, or click on the map to place the pin.</small>
+          <small id="listing-location-message" role="status" aria-live="polite">Search manually; results are not saved until you confirm the pin. Photon is a public fallback with fair-use limits.</small>
+          <p class="map-attribution"><a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Powered by Geoapify</a> · © OpenStreetMap contributors</p>
         </div>
-        <div class="field wide"><div id="listing-location-map" class="listing-location-map" role="application" aria-label="Choose property location on map"></div></div>
+        <div class="field wide"><div id="listing-location-map" class="listing-location-map" role="application" aria-label="Choose property location on map"></div><p class="map-attribution"><a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Powered by Geoapify</a> · © OpenStreetMap contributors</p></div>
         <div class="field wide"><details class="listing-coordinates"><summary>Advanced (coordinates)</summary>
           <p class="muted">Coordinates are filled from the address search or map pin. Enable manual override to edit them.</p>
           <label class="inline-check"><input id="listing-coordinate-override" type="checkbox"> Enable manual coordinate override</label>
@@ -504,6 +611,12 @@
             ${inputField('Longitude', 'lng', record?.lng ?? '', { type: 'number', attrs: 'min="-180" max="180" step="any" readonly' })}
           </div>
         </details></div>
+        <div class="field wide"><label>Location privacy<select name="location_privacy">
+          <option value="exact"${(record?.location_privacy || 'exact') === 'exact' ? ' selected' : ''}>Exact location</option>
+          <option value="approximate"${record?.location_privacy === 'approximate' ? ' selected' : ''}>Approximate area (about 500 m)</option>
+          <option value="hidden"${record?.location_privacy === 'hidden' ? ' selected' : ''}>Hide map and location</option>
+        </select></label></div>
+        <div class="field wide"><label class="inline-check"><input id="listing-location-confirmed" type="checkbox"${['geoapify', 'photon'].includes(record?.geocode_source) && !record?.geocoded_at ? '' : ' checked'}> I have checked and confirmed the pin on the map</label><small id="listing-coordinate-warning" role="status" aria-live="polite"></small></div>
         <div class="field wide"><fieldset><legend>Property images</legend><div class="listing-image-drop"><p>Choose JPEG, PNG or WebP images. Each file must be 5 MB or less; images are resized in your browser before upload.</p><input id="listing-image-files" type="file" accept="image/jpeg,image/png,image/webp" multiple></div><div id="listing-image-grid" class="listing-image-grid"></div></fieldset></div>
       </div>
       <div class="button-row"><button class="button button-outline" type="button" data-action="back-listings">Cancel</button><button id="listing-save" class="button button-primary" type="submit">Save listing</button></div>
@@ -516,78 +629,52 @@
     slugField.value = record?.slug || slugify(titleField.value);
     let map;
     let marker = null;
-    let searchTimer;
-    let searchController = null;
-    let reverseController = null;
-    let searchGeneration = 0;
+    let searching = false;
+    let locationSource = record?.geocode_source || 'manual';
+    let locationPrecision = record?.location_precision || 'exact';
+    let pinRequiresConfirmation = ['geoapify', 'photon'].includes(locationSource) && !record?.geocoded_at;
     let suggestionFeatures = [];
-    let suggestionLabels = [];
     const locationSearch = $('#listing-location-search', form);
+    const locationSearchButton = $('#listing-location-search-button', form);
     const locationSuggestions = $('#listing-location-suggestions', form);
     const locationMessage = $('#listing-location-message', form);
     const addressField = form.elements.address;
     const latitudeField = form.elements.lat;
     const longitudeField = form.elements.lng;
+    const confirmedField = $('#listing-location-confirmed', form);
+    const coordinateWarning = $('#listing-coordinate-warning', form);
     const setLocationMessage = message => { locationMessage.textContent = message; };
-    const setPin = (latitude, longitude, zoom = null) => {
-      reverseController?.abort();
+    const updateCoordinateWarning = () => {
+      coordinateWarning.textContent = window.ISHLocationGeocoder.looksLikeSwappedNigeriaCoordinates(
+        latitudeField.value,
+        longitudeField.value
+      )
+        ? 'These values may be swapped. In Nigeria, latitude is usually about 4–14 and longitude about 3–15.'
+        : '';
+    };
+    const setPin = (latitude, longitude, zoom = null, manual = true) => {
       latitudeField.value = Number(latitude).toFixed(6);
       longitudeField.value = Number(longitude).toFixed(6);
+      if (manual) {
+        locationSource = 'manual';
+        locationPrecision = 'exact';
+        pinRequiresConfirmation = false;
+        confirmedField.checked = true;
+      }
+      updateCoordinateWarning();
       if (!map) return;
       const point = [Number(latitude), Number(longitude)];
       if (!marker) {
         marker = window.L.marker(point, { draggable: true }).addTo(map);
         marker.on('dragend', () => {
           const moved = marker.getLatLng();
-          latitudeField.value = moved.lat.toFixed(6);
-          longitudeField.value = moved.lng.toFixed(6);
-          reverseGeocode(moved.lat, moved.lng);
+          setPin(moved.lat, moved.lng, null, true);
+          setLocationMessage('Pin moved manually; coordinates will be saved as exact.');
         });
       } else {
         marker.setLatLng(point);
       }
       if (zoom != null) map.setView(point, zoom);
-    };
-    const photonAddress = properties => {
-      const parts = [
-        properties.housenumber,
-        properties.street,
-        properties.name,
-        properties.district,
-        properties.city,
-        properties.state,
-        properties.country
-      ].filter(Boolean).map(String);
-      return [...new Set(parts)].join(', ');
-    };
-    const reverseGeocode = async (latitude, longitude) => {
-      reverseController?.abort();
-      reverseController = new AbortController();
-      const controller = reverseController;
-      try {
-        const query = new URLSearchParams({ lat: String(latitude), lon: String(longitude), limit: '1', lang: 'en' });
-        const response = await fetch(`https://photon.komoot.io/reverse?${query}`, { signal: controller.signal });
-        if (controller !== reverseController) return;
-        if (!response.ok) {
-          if (response.status === 429) setLocationMessage('Address lookup is temporarily busy. The pin is set; please try again shortly.');
-          else setLocationMessage('The pin is set, but the address could not be looked up. You can enter it manually.');
-          return;
-        }
-        const data = await response.json();
-        if (controller !== reverseController) return;
-        const properties = data.features?.[0]?.properties;
-        const address = properties ? photonAddress(properties) : '';
-        if (address) {
-          addressField.value = address;
-          locationSearch.value = address;
-          setLocationMessage('Pin placed and address updated.');
-        } else {
-          setLocationMessage('Pin placed. No address was found here; you can enter one manually.');
-        }
-      } catch (error) {
-        if (error.name === 'AbortError') return;
-        setLocationMessage('The pin is set, but address lookup is unavailable. You can enter it manually.');
-      }
     };
     if (window.L) {
       const hasLocation = hasValidCoordinates(record?.lat, record?.lng);
@@ -598,81 +685,98 @@
         maxZoom: 19,
         attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
-      if (hasLocation) setPin(record.lat, record.lng);
+      if (hasLocation) setPin(record.lat, record.lng, null, false);
       map.on('click', event => {
         setPin(event.latlng.lat, event.latlng.lng, Math.max(map.getZoom(), 15));
-        reverseGeocode(event.latlng.lat, event.latlng.lng);
+        setLocationMessage('Pin placed manually; coordinates will be saved as exact.');
       });
       editorMap = map;
     }
-    locationSearch.addEventListener('input', () => {
-      window.clearTimeout(searchTimer);
-      searchController?.abort();
-      const generation = ++searchGeneration;
+    const runLocationSearch = async () => {
+      if (searching) return;
       const query = locationSearch.value.trim();
-      locationSuggestions.replaceChildren();
-      locationSuggestions.hidden = true;
-      suggestionFeatures = [];
-      suggestionLabels = [];
-      locationSearch.setAttribute('aria-expanded', 'false');
       if (query.length < 3) {
-        setLocationMessage('Search by address, or click on the map to place the pin.');
+        setLocationMessage('Enter at least 3 characters to search.');
         return;
       }
-      setLocationMessage('Searching addresses...');
-      searchTimer = window.setTimeout(async () => {
-        searchController = new AbortController();
-        const controller = searchController;
-        try {
-          const params = new URLSearchParams({ q: query, lat: '9.07', lon: '7.49', limit: '6', lang: 'en' });
-          const response = await fetch(`https://photon.komoot.io/api/?${params}`, { signal: controller.signal });
-          if (generation !== searchGeneration || !isCurrentView(token)) return;
-          if (!response.ok) {
-            setLocationMessage(response.status === 429
-              ? 'Address search is temporarily busy. Wait a moment or click the map to place the pin.'
-              : 'Address search is temporarily unavailable. Try again or click the map to place the pin.');
-            return;
-          }
-          const data = await response.json();
-          if (generation !== searchGeneration || !isCurrentView(token)) return;
-          const features = (data.features || []).filter(feature =>
-            Array.isArray(feature.geometry?.coordinates) &&
-            hasValidCoordinates(feature.geometry.coordinates[1], feature.geometry.coordinates[0])
-          );
-          if (!features.length) {
-            setLocationMessage('No matching addresses found. Try adding a city or state, or click the map to place the pin.');
-            return;
-          }
-          locationSuggestions.innerHTML = features.map((feature, index) => {
-            const label = photonAddress(feature.properties || {}) || query;
-            return `<button type="button" class="location-suggestion" role="option" data-location-index="${index}">${escapeHtml(label)}</button>`;
-          }).join('');
-          locationSuggestions.hidden = false;
-          locationSearch.setAttribute('aria-expanded', 'true');
-          setLocationMessage('Choose a matching address, or click on the map to place the pin.');
-          suggestionFeatures = features;
-          suggestionLabels = features.map(feature => photonAddress(feature.properties || {}) || query);
-        } catch (error) {
-          if (error.name === 'AbortError' || generation !== searchGeneration) return;
-          setLocationMessage('Address search is temporarily unavailable. Try again or click the map to place the pin.');
+      searching = true;
+      locationSearchButton.disabled = true;
+      try {
+        const result = await window.ISHLocationGeocoder.search(
+          query,
+          window.ISH_GEOAPIFY_CONFIG?.apiKey,
+          'NG'
+        );
+        if (!isCurrentView(token)) return;
+        suggestionFeatures = result.results;
+        if (!result.results.length) {
+          locationSuggestions.replaceChildren();
+          locationSuggestions.hidden = true;
+          setLocationMessage(result.fallback
+            ? 'No matching locations were found. Photon is a public instance with fair-use limits; try a more specific address.'
+            : 'No matching locations were found. Try a more specific address.');
+          return;
         }
-      }, 400);
+        locationSuggestions.innerHTML = result.results.map((item, index) =>
+          `<button type="button" class="location-suggestion" role="option" data-location-index="${index}">${escapeHtml(item.label)} <small>${escapeHtml(item.precision)}</small></button>`
+        ).join('');
+        locationSuggestions.hidden = false;
+        const fallbackNotice = result.fallback
+          ? ` Geoapify ${result.primaryReason === 'invalid-key' ? 'key is invalid' : result.primaryReason === 'quota' ? 'quota was reached' : 'was unavailable'}; Photon is a public instance with fair-use limits.`
+          : '';
+        setLocationMessage(`Choose a result, inspect the pin, and confirm it before saving.${fallbackNotice}`);
+      } catch (error) {
+        if (!isCurrentView(token)) return;
+        setLocationMessage(error.code === 'missing-key'
+          ? 'Geoapify key is not configured in this admin build.'
+          : error.primaryReason === 'invalid-key'
+            ? 'Geoapify rejected its key and Photon is unavailable.'
+            : error.primaryReason === 'quota'
+              ? 'Geoapify quota was reached and Photon is unavailable.'
+              : 'Address search failed due to a network or timeout error.');
+      } finally {
+        searching = false;
+        locationSearchButton.disabled = false;
+      }
+    };
+    locationSearchButton.addEventListener('click', runLocationSearch);
+    locationSearch.addEventListener('input', () => {
+      suggestionFeatures = [];
+      locationSuggestions.replaceChildren();
+      locationSuggestions.hidden = true;
+      setLocationMessage(locationSearch.value.trim().length < 3
+        ? 'Enter at least 3 characters to search.'
+        : 'Press Enter or select Find location to search.');
+    });
+    locationSearch.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        runLocationSearch();
+      }
     });
     locationSuggestions.addEventListener('click', event => {
       const option = event.target.closest('[data-location-index]');
       if (!option) return;
       const index = Number(option.dataset.locationIndex);
-      const feature = suggestionFeatures[index];
-      if (!feature) return;
-      const [longitude, latitude] = feature.geometry.coordinates;
-      const label = suggestionLabels[index];
-      addressField.value = label;
-      locationSearch.value = label;
+      const result = suggestionFeatures[index];
+      if (!result) return;
+      addressField.value = result.label;
+      locationSearch.value = result.label;
+      form.elements.area.value = result.area;
+      form.elements.city.value = result.city;
+      form.elements.state.value = result.state;
+      form.elements.country.value = result.country || 'Nigeria';
+      locationSource = result.source;
+      locationPrecision = result.precision;
+      pinRequiresConfirmation = true;
+      confirmedField.checked = false;
       locationSuggestions.replaceChildren();
       locationSuggestions.hidden = true;
       locationSearch.setAttribute('aria-expanded', 'false');
-      setPin(latitude, longitude, 16);
-      setLocationMessage('Address selected and map pin updated.');
+      setPin(result.lat, result.lng, 16, false);
+      setLocationMessage(result.precision === 'exact'
+        ? `Pin selected (${result.precision}). Inspect it and confirm before saving.`
+        : `Pin selected (${result.precision}). Please drag the pin to the exact spot, then confirm before saving.`);
     });
     $('#listing-coordinate-override', form).addEventListener('change', event => {
       latitudeField.readOnly = !event.target.checked;
@@ -682,10 +786,13 @@
       const latitude = latitudeField.value.trim();
       const longitude = longitudeField.value.trim();
       if (!latitude && !longitude) {
-        reverseController?.abort();
         marker?.remove();
         marker = null;
-        setLocationMessage('Coordinates cleared. Search by address, or click on the map to place the pin.');
+        locationSource = 'manual';
+        locationPrecision = null;
+        pinRequiresConfirmation = false;
+        confirmedField.checked = true;
+        setLocationMessage('Coordinates cleared. You can save the listing without a map pin.');
       } else if (hasValidCoordinates(latitude, longitude)) {
         setPin(latitude, longitude, 15);
         setLocationMessage('Manual coordinates updated.');
@@ -723,7 +830,12 @@
       [imageItems[index], imageItems[other]] = [imageItems[other], imageItems[index]];
       renderImages();
     });
-    form.addEventListener('submit', event => saveListing(event, record, imageItems, token));
+    form.addEventListener('submit', event => saveListing(event, record, imageItems, token, () => ({
+      locationPrecision,
+      locationSource,
+      pinRequiresConfirmation,
+      confirmed: confirmedField.checked
+    })));
   }
 
   async function uniqueSlug(title, excludeId = null) {
@@ -777,7 +889,7 @@
     if (error) throw error;
   }
 
-  async function saveListing(event, original, imageItems, token) {
+  async function saveListing(event, original, imageItems, token, getLocationState) {
     event.preventDefault();
     const now = Date.now();
     if (saving || now - lastSaveAt < 700) return;
@@ -792,6 +904,7 @@
       const values = new FormData(form);
       const title = String(values.get('title') || '').trim();
       if (!title) throw new Error('A listing title is required.');
+      const locationState = getLocationState();
       const id = original?.id || crypto.randomUUID();
       const slug = await uniqueSlug(title, original?.id || null);
       if (!isCurrentView(token)) throw new DOMException('The listing editor is no longer active.', 'AbortError');
@@ -824,7 +937,8 @@
         beds: numericField(values, 'beds', true),
         baths: numericField(values, 'baths', true),
         half_baths: numericField(values, 'half_baths', true),
-        area: numericField(values, 'area'),
+        area: String(values.get('area') || '').trim(),
+        area_sqft: numericField(values, 'area_sqft'),
         lot_size: numericField(values, 'lot_size'),
         floors: numericField(values, 'floors', true),
         type: String(values.get('type') || '').trim(),
@@ -834,14 +948,24 @@
         features: splitList(values.get('features')),
         images,
         address: String(values.get('address') || '').trim(),
+        city: String(values.get('city') || '').trim(),
+        state: String(values.get('state') || '').trim(),
+        country: String(values.get('country') || 'Nigeria').trim(),
         lat: numericField(values, 'lat'),
         lng: numericField(values, 'lng'),
+        location_precision: locationState.locationPrecision,
+        location_privacy: String(values.get('location_privacy') || 'exact'),
+        geocode_source: locationState.locationSource,
+        geocoded_at: ['geoapify', 'photon'].includes(locationState.locationSource) ? new Date().toISOString() : null,
         status: String(values.get('status') || 'draft')
       };
       if (!['draft', 'published'].includes(record.status)) throw new Error('Choose Draft or Published status.');
       if ((record.lat == null) !== (record.lng == null)) throw new Error('Enter both latitude and longitude, or leave both blank.');
       if (record.lat != null && (record.lat < -90 || record.lat > 90)) throw new Error('Latitude must be between -90 and 90.');
       if (record.lng != null && (record.lng < -180 || record.lng > 180)) throw new Error('Longitude must be between -180 and 180.');
+      if (locationState.pinRequiresConfirmation && !locationState.confirmed) {
+        throw new Error('Inspect the geocoded pin and confirm its position before saving.');
+      }
 
       const result = original
         ? await clientFor().from('listings').update(record).eq('id', id)
@@ -892,6 +1016,39 @@
     URL.revokeObjectURL(url);
   }
 
+  function parseCsv(text) {
+    const records = [];
+    let row = [];
+    let value = '';
+    let quoted = false;
+    for (let index = 0; index < text.length; index += 1) {
+      const character = text[index];
+      if (character === '"' && quoted && text[index + 1] === '"') {
+        value += '"';
+        index += 1;
+      } else if (character === '"') {
+        quoted = !quoted;
+      } else if (character === ',' && !quoted) {
+        row.push(value);
+        value = '';
+      } else if ((character === '\n' || character === '\r') && !quoted) {
+        if (character === '\r' && text[index + 1] === '\n') index += 1;
+        row.push(value);
+        if (row.some(cell => cell !== '')) records.push(row);
+        row = [];
+        value = '';
+      } else {
+        value += character;
+      }
+    }
+    if (quoted) throw new Error('The CSV file contains an unterminated quoted field.');
+    row.push(value);
+    if (row.some(cell => cell !== '')) records.push(row);
+    if (!records.length) return [];
+    const headers = records.shift().map(header => header.trim());
+    return records.map(cells => Object.fromEntries(headers.map((header, index) => [header, cells[index] || ''])));
+  }
+
   async function getAllListings() {
     const rows = [];
     for (let offset = 0; ; offset += 1000) {
@@ -909,7 +1066,7 @@
       downloadFile('ish-listings.json', JSON.stringify(rows, null, 2), 'application/json');
       return;
     }
-    const columns = ['id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths', 'half_baths', 'area', 'lot_size', 'floors', 'type', 'category', 'labels', 'amenities', 'features', 'images', 'address', 'lat', 'lng', 'status', 'created_at', 'updated_at'];
+    const columns = ['id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths', 'half_baths', 'area_sqft', 'area', 'lot_size', 'floors', 'type', 'category', 'labels', 'amenities', 'features', 'images', 'address', 'city', 'state', 'country', 'lat', 'lng', 'location_precision', 'location_privacy', 'geocode_source', 'geocoded_at', 'status', 'created_at', 'updated_at'];
     const quote = value => `"${String(Array.isArray(value) ? JSON.stringify(value) : value ?? '').replace(/"/g, '""')}"`;
     const csv = [columns.join(','), ...rows.map(row => columns.map(column => quote(row[column])).join(','))].join('\r\n');
     downloadFile('ish-listings.csv', csv, 'text/csv;charset=utf-8');
@@ -919,6 +1076,11 @@
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('The JSON file must contain an array of listing objects.');
     const title = String(row.title || '').trim();
     if (!title) throw new Error('Every imported listing must have a title.');
+    const lat = numberOrNull(row.lat, 'latitude');
+    const lng = numberOrNull(row.lng, 'longitude');
+    if ((lat == null) !== (lng == null)) throw new Error('Imported listings need both latitude and longitude, or neither.');
+    if (lat != null && (lat < -90 || lat > 90)) throw new Error('Imported latitude must be between -90 and 90.');
+    if (lng != null && (lng < -180 || lng > 180)) throw new Error('Imported longitude must be between -180 and 180.');
     return {
       slug: slugify(row.slug || title),
       title,
@@ -928,7 +1090,8 @@
       beds: numberOrNull(row.beds, 'beds', true),
       baths: numberOrNull(row.baths, 'baths', true),
       half_baths: numberOrNull(row.half_baths ?? row.halfBaths, 'half baths', true),
-      area: numberOrNull(row.area, 'area'),
+      area_sqft: numberOrNull(row.area_sqft, 'property size'),
+      area: String(row.area || ''),
       lot_size: numberOrNull(row.lot_size ?? row.lotSize, 'lot size'),
       floors: numberOrNull(row.floors, 'floors', true),
       type: String(row.type || ''),
@@ -938,8 +1101,15 @@
       features: Array.isArray(row.features) ? row.features.map(String) : splitList(row.features),
       images: Array.isArray(row.images) ? row.images.map(String) : [],
       address: String(row.address || ''),
-      lat: numberOrNull(row.lat, 'latitude'),
-      lng: numberOrNull(row.lng, 'longitude'),
+      city: String(row.city || ''),
+      state: String(row.state || ''),
+      country: String(row.country || 'Nigeria'),
+      lat,
+      lng,
+      location_precision: row.location_precision || null,
+      location_privacy: row.location_privacy || 'exact',
+      geocode_source: row.geocode_source || null,
+      geocoded_at: row.geocoded_at || null,
       status: row.status === 'published' ? 'published' : 'draft'
     };
   }
@@ -949,16 +1119,18 @@
     event.target.value = '';
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text());
+      const text = await file.text();
+      const parsed = file.name.toLowerCase().endsWith('.csv') ? parseCsv(text) : JSON.parse(text);
       if (!isCurrentView(token)) return;
-      if (!Array.isArray(parsed)) throw new Error('Choose a JSON file containing an array of listings.');
+      if (!Array.isArray(parsed)) throw new Error('Choose a CSV file or a JSON file containing an array of listings.');
       const rows = parsed.map(normalizedImportRow);
       if (!rows.length) throw new Error('The selected JSON file contains no listings.');
       if (!window.confirm(`Import ${rows.length} listing(s)? Existing slugs will be updated.`)) return;
       const { error } = await clientFor().from('listings').upsert(rows, { onConflict: 'slug' });
       if (error) throw error;
       if (!isCurrentView(token)) return;
-      showNotice(`${rows.length} listing(s) imported. Imported listings without a published status remain drafts.`);
+      const missingLocations = rows.filter(row => !hasValidCoordinates(row.lat, row.lng)).length;
+      showNotice(`${rows.length} listing(s) imported; ${missingLocations} need a location. Imported listings without a published status remain drafts.`);
       await loadListings(token);
     } catch (error) {
       if (isCurrentView(token)) showNotice(error.message || 'The JSON file could not be imported.', 'error');
@@ -1064,6 +1236,19 @@
       if (action === 'listing-new') return navigateTo('listing-create', token => openEditor(null, token));
       if (action === 'edit') return navigateTo('listing-edit', token => openEditor(id, token));
       if (action === 'export-json' || action === 'export-csv') return await exportListings(action === 'export-json' ? 'json' : 'csv');
+      if (action === 'bulk-find-missing') return await findMissingLocations(token);
+      if (action === 'approve-location') return await approveLocationReview(Number(button.dataset.reviewIndex), token);
+      if (action === 'approve-high-precision') {
+        const indexes = locationReview.flatMap((item, index) =>
+          item.result?.precision === 'exact' ? [index] : []
+        ).reverse();
+        for (const index of indexes) await approveLocationReview(index, token);
+        return;
+      }
+      if (action === 'clear-location-review') {
+        locationReview = [];
+        return renderLocationReview();
+      }
       if (action === 'page') {
         currentPage = Number(button.dataset.page);
         return loadListings(viewGeneration);

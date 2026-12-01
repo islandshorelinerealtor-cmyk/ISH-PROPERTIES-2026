@@ -148,6 +148,8 @@
 .ish-listing-price {
   color: var(--theme-color1);
 }
+.ish-card-location { margin: 0 0 6px; color: #5f6470; font-size: 14px; }
+.ish-property-card.is-map-highlighted { outline: 2px solid var(--theme-color1); outline-offset: 2px; }
 .ish-sort {
   align-items: center;
   display: inline-flex;
@@ -449,6 +451,8 @@
 .ish-results-map-layout.ish-half-map-layout #ish-map {
   min-width: 0;
 }
+.ish-map-column { min-width: 0; }
+.ish-map-controls { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .ish-map-panel:not(.is-half-map) {
   display: none;
 }
@@ -467,6 +471,16 @@
 .ish-map-popup a {
   color: var(--theme-color1);
   font-weight: 600;
+}
+.ish-map-highlighted {
+  filter: drop-shadow(0 0 6px rgba(27, 105, 83, 0.9));
+}
+.leaflet-marker-icon.is-map-highlighted {
+  transform: scale(1.25);
+  z-index: 1000 !important;
+}
+.leaflet-interactive.is-map-highlighted {
+  stroke-width: 4;
 }
 .ish-property-gallery {
   display: grid;

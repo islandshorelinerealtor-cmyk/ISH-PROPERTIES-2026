@@ -19,6 +19,7 @@
   const resultCount = document.getElementById('ish-result-count');
   const errorMessage = document.getElementById('ish-listing-error');
   const mapContainer = document.getElementById('ish-map');
+  const mapColumn = mapContainer?.parentElement;
   const resultMapLayout = document.getElementById('ish-half-map-layout');
   const mobileMapToggle = app.querySelector('.ish-mobile-map-toggle');
   const featureBox = form.querySelector('.ish-features');
@@ -26,6 +27,8 @@
   let facets = { types: [], categories: [], amenities: [], features: [] };
   let map;
   let markers = new Map();
+  let markerCluster;
+  let approximateLayers = [];
   let visibleFeatureCount = 6;
   let activeRequest = 0;
 
@@ -117,7 +120,8 @@
       amenities: cleanValues(query.getAll('amenities')),
       features: cleanValues(query.getAll('features')),
       labels: cleanValues(query.getAll('labels')),
-      search: query.get('q') || ''
+      search: query.get('q') || '',
+      mapBounds: query.get('mapBounds') || ''
     };
   }
 
@@ -140,6 +144,7 @@
       </div>
       <div class="ish-card-body"><h2><a href="${propertyUrl}">${title}</a></h2>
         <p class="ish-listing-price">${formatPrice(item.price)}</p>
+        <p class="ish-card-location">${escapeHtml([item.area, item.city].filter(Boolean).join(', '))}</p>
         <p class="ish-card-excerpt">${escapeHtml(item.excerpt || '')}</p>
         <ul class="ish-card-facts"><li><i class="fa-solid fa-bed" aria-hidden="true"></i> ${number(item.beds)} beds</li><li><i class="fa-solid fa-bath" aria-hidden="true"></i> ${number(item.baths)} baths</li></ul>
         <div class="ish-card-taxonomy"><span class="ish-chip">${escapeHtml(item.type || 'Property')}</span><span class="ish-chip">${escapeHtml(item.category || 'For sale')}</span></div>
@@ -183,10 +188,12 @@
 
   function updateMap(listings) {
     if (selectedLayout() !== 'half_map') {
+      if (mapColumn) mapColumn.hidden = true;
       mapContainer.hidden = true;
       mapContainer.classList.remove('is-half-map');
       return;
     }
+    if (mapColumn) mapColumn.hidden = false;
     mapContainer.hidden = false;
     mapContainer.classList.add('is-half-map');
     if (!window.L) {
@@ -194,18 +201,42 @@
       return;
     }
     initMap();
+    markerCluster?.clearLayers();
+    markerCluster?.remove();
     markers.forEach(marker => marker.remove());
+    approximateLayers.forEach(layer => layer.remove());
     markers = new Map();
-    const located = listings.filter(hasCoordinates);
+    approximateLayers = [];
+    const located = listings.filter(item => item.location_privacy !== 'hidden' && hasCoordinates(item));
     const bounds = [];
+    markerCluster = located.length > 30 && typeof window.L.markerClusterGroup === 'function'
+      ? window.L.markerClusterGroup({ chunkedLoading: true })
+      : null;
     located.forEach(item => {
-      const marker = window.L.marker([Number(item.lat), Number(item.lng)]).addTo(map);
+      const point = [Number(item.lat), Number(item.lng)];
+      const marker = item.location_privacy === 'approximate'
+        ? window.L.circle(point, { radius: 250 }).addTo(map)
+        : window.L.marker(point);
+      if (item.location_privacy === 'approximate') approximateLayers.push(marker);
+      else if (markerCluster) markerCluster.addLayer(marker);
+      else marker.addTo(map);
       const image = safeImageUrl(item.images?.[0]);
       const imageMarkup = image ? `<img src="${escapeHtml(image)}" alt="">` : '';
       marker.bindPopup(`<div class="ish-map-popup">${imageMarkup}<strong>${escapeHtml(item.title || 'Property')}</strong><p>${formatPrice(item.price)}</p><a href="/property/${encodeURIComponent(item.slug || '')}/">View property</a></div>`);
-      markers.set(String(item.id || item.slug), marker);
-      bounds.push([Number(item.lat), Number(item.lng)]);
+      const listingId = String(item.id || item.slug);
+      markers.set(listingId, marker);
+      marker.on('mouseover', () => {
+        const card = results.querySelector(`[data-listing-id="${CSS.escape(listingId)}"]`);
+        card?.classList.add('is-map-highlighted');
+        marker.getElement()?.classList.add('is-map-highlighted');
+      });
+      marker.on('mouseout', () => {
+        results.querySelector(`[data-listing-id="${CSS.escape(listingId)}"]`)?.classList.remove('is-map-highlighted');
+        marker.getElement()?.classList.remove('is-map-highlighted');
+      });
+      bounds.push(point);
     });
+    markerCluster?.addTo(map);
     if (bounds.length) map.fitBounds(bounds, { padding: [28, 28], maxZoom: 14 });
     else map.setView(LAGOS, 11);
     window.setTimeout(() => map.invalidateSize(), 50);
@@ -231,6 +262,13 @@
         sort: query.get('sort') || 'newest'
       });
       if (requestId !== activeRequest) return;
+      const mapListings = layout === 'half_map'
+        ? await window.ListingsData.getAllListings({
+          filters: getFilters(),
+          sort: query.get('sort') || 'newest'
+        })
+        : listings;
+      if (requestId !== activeRequest) return;
       resultCount.textContent = `${count} ${count === 1 ? 'result' : 'results'}`;
       app.querySelectorAll('[data-layout]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.layout === layout));
@@ -239,7 +277,7 @@
       if (listings.length) results.innerHTML = listings.map(renderCard).join('');
       else renderEmpty();
       renderPagination(count, page);
-      updateMap(listings);
+      updateMap(mapListings);
     } catch {
       if (requestId !== activeRequest) return;
       results.replaceChildren();
@@ -265,7 +303,7 @@
       if (values.length) query.set(name, values.join(','));
     }
     const current = params();
-    for (const name of ['category', 'labels', 'q']) {
+    for (const name of ['category', 'labels', 'q', 'mapBounds']) {
       for (const value of current.getAll(name)) query.append(name, value);
     }
     query.set('sort', current.get('sort') || 'newest');
@@ -304,6 +342,17 @@
     app.querySelectorAll('[data-map-view]').forEach(toggle => toggle.setAttribute('aria-pressed', String(toggle === button)));
     if (button.dataset.mapView === 'map' && map) window.setTimeout(() => map.invalidateSize(), 50);
   }));
+  document.getElementById('ish-search-map-area')?.addEventListener('click', () => {
+    if (!map) return;
+    const bounds = map.getBounds();
+    const query = params();
+    query.set('mapBounds', [
+      bounds.getSouth(), bounds.getWest(), bounds.getNorth(), bounds.getEast()
+    ].map(value => value.toFixed(6)).join(','));
+    query.delete('page');
+    setUrl(query);
+    render();
+  });
   pagination.addEventListener('click', event => {
     const button = event.target.closest('[data-page]');
     if (!button) return;
@@ -340,8 +389,22 @@
   results.addEventListener('pointerover', event => {
     const card = event.target.closest('.ish-property-card');
     if (!card) return;
+    results.querySelectorAll('.is-map-highlighted').forEach(item => item.classList.remove('is-map-highlighted'));
+    card.classList.add('is-map-highlighted');
     const marker = markers.get(card.dataset.listingId);
-    if (marker) marker.openPopup();
+    if (marker) {
+      marker.getElement()?.classList.add('is-map-highlighted');
+      marker.openPopup();
+    }
+  });
+  results.addEventListener('pointerout', event => {
+    const card = event.target.closest('.ish-property-card');
+    if (card && !card.contains(event.relatedTarget)) {
+      card.classList.remove('is-map-highlighted');
+      const marker = markers.get(card.dataset.listingId);
+      marker?.getElement()?.classList.remove('is-map-highlighted');
+      marker?.closePopup();
+    }
   });
   window.addEventListener('popstate', () => {
     renderOptions();

@@ -1,7 +1,6 @@
 (function () {
   'use strict';
 
-  const maxPdfBytes = import('/admin-api/brochure-limits.mjs').then(module => module.MAX_PDF_BYTES);
   const MAX_COVER_BYTES = 2 * 1024 * 1024;
   const PAGE_SIZE = 20;
   const PDFJS_URL = '/admin-api/pdfjs/pdf.min.mjs';
@@ -36,6 +35,7 @@
     renderRequestId: 0
   };
   let pdfjsPromise;
+  const clientFor = () => window.ISHSupabase.getClient();
 
   function isCurrentView(token = state.viewToken) {
     return Boolean(state.router && state.router.isCurrent(token));
@@ -366,7 +366,8 @@
 
   async function validatePdf(file) {
     if (!/\.pdf$/i.test(file.name)) throw new Error('Only files with the .pdf extension are accepted.');
-    const limit = await maxPdfBytes;
+    const { MAX_PDF_BYTES } = await import('/admin-api/brochure-limits.mjs');
+    const limit = MAX_PDF_BYTES;
     if (file.size > limit) throw new Error(`This PDF exceeds the ${formatSize(limit)} file-size limit.`);
     if (file.size < 5) throw new Error('The file is too small to be a valid PDF.');
     const signatureBytes = new Uint8Array(await file.slice(0, 5).arrayBuffer());
@@ -1050,11 +1051,6 @@
     input.addEventListener('change', () => {
       addFiles([...input.files]);
       input.value = '';
-    });
-    void maxPdfBytes.then(limit => {
-      if (isCurrentView(token) && $('#brochure-upload-limit')) {
-        $('#brochure-upload-limit').textContent = formatSize(limit);
-      }
     });
     drop.addEventListener('dragover', event => {
       event.preventDefault();

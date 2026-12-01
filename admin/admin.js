@@ -126,7 +126,6 @@ async function api(url, options = {}) {
   const data = isJson ? await response.json() : await response.text();
   if (!response.ok) {
     if (response.status === 401) location.href = '/admin-api/login.html?expired=1';
-    if (response.status === 403 && data.code === 'PASSWORD_CHANGE_REQUIRED') showPasswordChange();
     throw new Error(data.error || data.message || 'Please try again.');
   }
   return data;

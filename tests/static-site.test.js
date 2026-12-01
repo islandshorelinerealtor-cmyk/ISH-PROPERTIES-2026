@@ -13,10 +13,13 @@ process.env.WORKERS_CI_COMMIT_SHA = buildCommit;
 
 test('Cloudflare export renders the current pages and static deployment data', async () => {
   const secretSentinel = 'STATIC_BUILD_SECRET_SENTINEL';
+  const geoapifyTestKey = 'GEOAPIFY_PUBLIC_BROWSER_TEST_KEY';
   const previousWeb3Key = process.env.WEB3FORMS_ACCESS_KEY;
   const previousServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const previousGeoapifyKey = process.env.GEOAPIFY_API_KEY;
   process.env.WEB3FORMS_ACCESS_KEY = secretSentinel;
   process.env.SUPABASE_SERVICE_ROLE_KEY = secretSentinel;
+  process.env.GEOAPIFY_API_KEY = geoapifyTestKey;
   try {
     await buildStaticSite({
       url: 'https://test-project.supabase.co',
@@ -27,6 +30,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
     else process.env.WEB3FORMS_ACCESS_KEY = previousWeb3Key;
     if (previousServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previousServiceRoleKey;
+    if (previousGeoapifyKey === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previousGeoapifyKey;
   }
 
   const home = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
@@ -35,6 +40,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const routes = JSON.parse(fs.readFileSync(path.join(output, 'ish-static-routes.json'), 'utf8'));
   const api = JSON.parse(fs.readFileSync(path.join(output, 'ish-static-api.json'), 'utf8'));
   const config = fs.readFileSync(path.join(output, 'config.js'), 'utf8');
+  const headers = fs.readFileSync(path.join(output, '_headers'), 'utf8');
   const robots = fs.readFileSync(path.join(output, 'robots.txt'), 'utf8');
   const version = fs.readFileSync(path.join(output, 'version.txt'), 'utf8').trim();
 
@@ -72,6 +78,42 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'login.html')), true);
   const adminLogin = fs.readFileSync(path.join(output, 'admin-api', 'login.html'), 'utf8');
   const adminDashboard = fs.readFileSync(path.join(output, 'admin-api', 'dashboard.html'), 'utf8');
+  const builtHtmlFiles = [];
+  const collectHtmlFiles = directory => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const currentPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) collectHtmlFiles(currentPath);
+      else if (entry.isFile() && /\.html?$/i.test(entry.name)) builtHtmlFiles.push(currentPath);
+    }
+  };
+  collectHtmlFiles(output);
+  for (const htmlFile of builtHtmlFiles) {
+    const html = fs.readFileSync(htmlFile, 'utf8');
+    assert.match(html, /rel="icon" href="\/favicon\.ico" sizes="any"/, path.relative(output, htmlFile));
+    assert.match(html, /rel="icon" type="image\/png" sizes="32x32" href="\/favicon-32x32\.png"/);
+    assert.match(html, /rel="icon" type="image\/png" sizes="16x16" href="\/favicon-16x16\.png"/);
+    assert.match(html, /rel="apple-touch-icon" href="\/apple-touch-icon\.png"/);
+    assert.match(html, /rel="manifest" href="\/site\.webmanifest"/);
+    assert.match(html, /name="theme-color"/);
+    assert.match(html, /rel="canonical" href="https:\/\/[^"]+"/);
+    assert.match(html, /property="og:title" content="[^"]+"/);
+    assert.match(html, /property="og:description" content="[^"]+"/);
+    assert.match(html, /property="og:url" content="https:\/\/[^"]+"/);
+    assert.match(html, /property="og:image" content="https:\/\/[^"]+"/);
+    assert.match(html, /name="twitter:card" content="summary_large_image"/);
+    assert.match(html, /name="twitter:image" content="https:\/\/[^"]+"/);
+  }
+  assert.match(adminLogin, /name="robots" content="noindex, nofollow"/);
+  assert.match(adminDashboard, /name="robots" content="noindex, nofollow"/);
+  for (const file of [
+    'favicon.ico', 'favicon-16x16.png', 'favicon-32x32.png', 'favicon-48x48.png',
+    'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
+    'og/og-default-v1.png'
+  ]) {
+    assert.equal(fs.existsSync(path.join(output, file)), true, file);
+  }
+  const geocoderConfig = fs.readFileSync(path.join(output, 'admin-api', 'geocoder-config.js'), 'utf8');
+  const publicListingsEngine = fs.readFileSync(path.join(output, 'assets', 'js', 'listings-engine.js'), 'utf8');
   assert.match(adminLogin, /src="\/assets\/js\/supabase-client\.js"/);
   assert.match(adminDashboard, /src="\/assets\/js\/supabase-client\.js"/);
   assert.doesNotMatch(adminLogin, /src="\/js\/supabase-client\.js"/);
@@ -85,13 +127,22 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.match(worker, /\/ish-static-api\.json/);
   assert.match(worker, /\/ish-static-routes\.json/);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'js', 'leaflet.js')), true);
+  assert.equal(fs.existsSync(path.join(output, 'assets', 'js', 'leaflet.markercluster.js')), true);
+  assert.equal(fs.existsSync(path.join(output, 'assets', 'css', 'MarkerCluster.Default.css')), true);
+  assert.match(geocoderConfig, new RegExp(geoapifyTestKey));
+  assert.doesNotMatch(home, new RegExp(geoapifyTestKey));
+  assert.doesNotMatch(about, new RegExp(geoapifyTestKey));
+  assert.doesNotMatch(publicListingsEngine, /api\.geoapify\.com|photon\.komoot\.io/);
+  assert.doesNotMatch(config, new RegExp(geoapifyTestKey));
+  assert.match(headers, /\/admin-api\/\*[\s\S]*?https:\/\/api\.geoapify\.com https:\/\/photon\.komoot\.io/);
+  assert.doesNotMatch(headers.split('/admin-api/*')[0], /api\.geoapify\.com|photon\.komoot\.io/);
   assert.match(robots, /Disallow: \/admin-api\//);
   assert.equal(version, buildCommit);
   assert.match(version, /^[a-f0-9]{40}$/i);
   assert.equal(fs.existsSync(path.join(output, 'server')), false);
   assert.equal(fs.existsSync(path.join(output, '.env')), false);
   assert.equal(fs.readFileSync(path.join(output, 'health.txt'), 'utf8'), 'ok\n');
-  assert.deepEqual(auditPublishedSite(output), []);
+  assert.deepEqual(auditPublishedSite(output, geoapifyTestKey), []);
 });
 
 test('Cloudflare build rejects missing and placeholder Supabase configuration', async () => {
@@ -120,6 +171,7 @@ test('Cloudflare build rejects missing and placeholder Supabase configuration', 
     }),
     /never a secret, service_role, or private key/
   );
+  assert.throws(() => require('../scripts/build-static-site').validateGeoapifyKey(''), /GEOAPIFY_API_KEY is required/);
   const serviceRoleJwt = [
     Buffer.from('{"alg":"none"}').toString('base64url'),
     Buffer.from('{"role":"service_role"}').toString('base64url'),
@@ -132,6 +184,23 @@ test('Cloudflare build rejects missing and placeholder Supabase configuration', 
     }),
     /never a secret, service_role, or private key/
   );
+});
+
+test('admin build rejects a missing Geoapify key before starting the export', async () => {
+  const previousGeoapifyKey = process.env.GEOAPIFY_API_KEY;
+  delete process.env.GEOAPIFY_API_KEY;
+  try {
+    await assert.rejects(
+      buildStaticSite({
+        url: 'https://test-project.supabase.co',
+        anonKey: 'sb_publishable_TEST_BUILD_VALUE'
+      }),
+      /GEOAPIFY_API_KEY is required/
+    );
+  } finally {
+    if (previousGeoapifyKey === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previousGeoapifyKey;
+  }
 });
 
 test('published-site audit detects secret key markers and private key material', () => {
@@ -194,7 +263,9 @@ test('Netlify and Vercel output configuration points at the matching build direc
   const redirects = fs.readFileSync(path.join(output, '_redirects'), 'utf8');
 
   assert.equal(packageConfig.scripts.build, 'npm run build:cloudflare');
-  assert.equal(packageConfig.scripts['build:cloudflare'], 'node scripts/build-static-site.js cloudflare-site');
+  assert.equal(packageConfig.scripts['build:icons'], 'node scripts/generate-brand-assets.js');
+  assert.equal(packageConfig.scripts['build:cloudflare'], 'npm run build:icons && node scripts/build-static-site.js cloudflare-site');
+  assert.equal(packageConfig.scripts['build:netlify'], 'npm run build:icons && node scripts/build-static-site.js netlify-site');
   assert.equal(wrangler.assets.directory, './cloudflare-site');
   assert.equal(wrangler.assets.html_handling, 'auto-trailing-slash');
   assert.equal(wrangler.assets.not_found_handling, '404-page');
@@ -204,6 +275,9 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.match(config, /\[context\.branch-deploy\.headers\.values\][\s\S]*?X-Robots-Tag = "noindex, nofollow"/);
   assert.match(headers, /X-Content-Type-Options: nosniff/);
   assert.match(headers, /\/admin-api\/\*[\s\S]*?Cache-Control: no-store/);
+  assert.match(headers, /\/favicon\.ico[\s\S]*?max-age=86400/);
+  assert.match(headers, /\/site\.webmanifest[\s\S]*?max-age=86400/);
+  assert.match(headers, /\/og\/\*[\s\S]*?max-age=31536000/);
   assert.match(headers, /script-src 'self' https:\/\/cdn\.jsdelivr\.net/);
   assert.match(headers, /\/admin-api\/\*[\s\S]*?worker-src 'self' blob:/);
   assert.doesNotMatch(headers, /worker-src 'self' blob: https:\/\/cdnjs\.cloudflare\.com/);
