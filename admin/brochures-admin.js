@@ -70,16 +70,123 @@
     }
     if (!response.ok) {
       const message = data && typeof data === 'object' ? data.message || data.error_description || data.error : '';
-      throw new Error(message ? String(message) : `Supabase request failed (${response.status}).`);
+      const error = new Error(message ? String(message) : `Supabase request failed (${response.status}).`);
+      error.status = response.status;
+      error.backendCode = data && typeof data === 'object' ? data.code : null;
+      error.resource = pathname.startsWith('/rest/v1/') ? 'database' : 'storage';
+      throw error;
     }
     return data;
   }
 
-  function showNotice(message, type = 'success') {
+  function safeDiagnosticMessage(error) {
+    return String(error && error.message || 'Request failed')
+      .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+      .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
+      .replace(/\b(?:sb_(?:publishable|secret)_|sk_live_)[A-Za-z0-9_-]+\b/gi, '[redacted]')
+      .replace(/([?&](?:token|apikey|key|cookie|signature)=)[^&\s]+/gi, '$1[redacted]')
+      .replace(/\b(access[_ -]?token|refresh[_ -]?token|api[_ -]?key|cookie|secret|password)\s*[:=]\s*["']?[^"',;\s]+/gi, '$1=[redacted]')
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[redacted URL]');
+  }
+
+  function uploadIssue(error, context = {}) {
+    const message = safeDiagnosticMessage(error);
+    const status = Number(error && (error.status || error.statusCode));
+    const backendCode = String(error && (error.backendCode || error.code) || '');
+    const resource = context.resource || error && error.resource;
+    let code = 'E-SERVICE';
+    if (error && (error.name === 'ReferenceError' || /is not defined|failed to load/i.test(message))) {
+      code = 'E-SCRIPT';
+    } else if (backendCode === 'E-SESSION' || status === 401 || /session.*(?:expired|sign in)|jwt expired/i.test(message)) {
+      code = 'E-SESSION';
+    } else if (backendCode === 'E-NOT-AUTHORIZED' || /not an admin|not authorized/i.test(message)) {
+      code = 'E-NOT-AUTHORIZED';
+    } else if (backendCode === 'E-RATE-LIMIT') {
+      code = 'E-RATE-LIMIT';
+    } else if (backendCode === 'E-FILE' || /only files|valid pdf|too small|exceeds the .*file-size|choose a pdf/i.test(message)) {
+      code = 'E-FILE';
+    } else if (resource === 'function' && (status === 404 || backendCode === 'PGRST202')) {
+      code = 'E-FUNCTION-MISSING';
+    } else if (resource === 'function' && status >= 500) {
+      code = 'E-FUNCTION';
+    } else if (resource === 'storage' && status === 404 && (context.bucket || error && error.bucket || /bucket|not found/i.test(message))) {
+      code = 'E-BUCKET';
+    } else if (['42P01', '42703', 'PGRST200', 'PGRST204', 'PGRST205'].includes(backendCode) ||
+        /column .* does not exist|could not find .*column|schema cache/i.test(message) ||
+        (resource === 'database' && status === 404)) {
+      code = 'E-SCHEMA';
+    } else if (backendCode === '42501' || status === 403 || /row-level security|storage.*policy|permission denied/i.test(message)) {
+      code = 'E-POLICY';
+    } else if (error && (error.networkError || error.name === 'TypeError') ||
+        /failed to fetch|network|cors|load failed/i.test(message)) {
+      code = 'E-NETWORK';
+    }
+
+    const userMessages = {
+      'E-SCRIPT': 'The brochure upload scripts could not start. Reload the page and try again.',
+      'E-SESSION': 'Your admin session has expired. Sign in again and retry.',
+      'E-NOT-AUTHORIZED': 'This account is not authorized to manage brochures.',
+      'E-RATE-LIMIT': 'The admin upload limit is 20 files per 15 minutes. Wait and retry.',
+      'E-FUNCTION-MISSING': 'The brochure upload function is missing or not deployed.',
+      'E-FUNCTION': 'The brochure upload function failed. Please retry.',
+      'E-BUCKET': 'The brochure storage bucket is missing or unavailable.',
+      'E-POLICY': 'Your account is not allowed to use brochure storage. Check the admin storage policies.',
+      'E-SCHEMA': 'The brochure database schema is missing or out of date.',
+      'E-NETWORK': 'The connection to brochure storage failed. Check the network or CORS settings and retry.',
+      'E-SERVICE': 'The brochure could not be uploaded. Please try again.'
+    };
+    const details = {
+      code,
+      status: Number.isFinite(status) && status > 0 ? status : null,
+      message: code === 'E-FILE' ? message : userMessages[code]
+    };
+    console.error(`[${code}]`, { status: details.status, message: safeDiagnosticMessage(error) });
+    return details;
+  }
+
+  function coverWarning(error) {
+    const status = Number(error && (error.status || error.statusCode));
+    console.warn('[W-COVER]', {
+      status: Number.isFinite(status) && status > 0 ? status : null,
+      message: safeDiagnosticMessage(error)
+    });
+  }
+
+  async function authorizeUploadAttempt() {
+    const client = clientFor();
+    const { data: isAdmin, error: authorizationError } = await client.rpc('is_admin');
+    if (authorizationError) {
+      authorizationError.resource = 'function';
+      throw authorizationError;
+    }
+    if (isAdmin !== true) {
+      const error = new Error('This account is not authorized to manage brochures.');
+      error.code = 'E-NOT-AUTHORIZED';
+      throw error;
+    }
+    const { data, error } = await client.rpc('consume_brochure_upload_rate_limit');
+    if (error) {
+      error.resource = 'function';
+      throw error;
+    }
+    if (data !== true) {
+      const error = new Error('The admin upload limit is 20 files per 15 minutes. Wait and retry.');
+      error.code = 'E-RATE-LIMIT';
+      throw error;
+    }
+  }
+
+  function showNotice(message, type = 'success', code) {
     if (!isCurrentView()) return;
     const notice = $('#notice');
     notice.textContent = message;
     notice.className = `notice show ${type}`;
+    if (code) {
+      const diagnostic = document.createElement('small');
+      diagnostic.className = 'diagnostic-code';
+      diagnostic.textContent = code;
+      notice.append(diagnostic);
+    }
     notice.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
@@ -96,10 +203,10 @@
     state.router = null;
   }
 
-  function refreshList(token, message, type = 'success') {
+  function refreshList(token, message, type = 'success', code) {
     if (!isCurrentView(token)) return;
     state.router.navigate('brochures');
-    if (message) showNotice(message, type);
+    if (message) showNotice(message, type, code);
   }
 
   function categoryOptions(selected = '') {
@@ -252,7 +359,10 @@
           resolve(data);
           return;
         }
-        reject(new Error(data.error || data.message || `Storage upload failed (${xhr.status}).`));
+        const error = new Error(data.error || data.message || `Storage upload failed (${xhr.status}).`);
+        error.status = xhr.status;
+        error.resource = 'storage';
+        reject(error);
       };
       xhr.onerror = () => {
         const error = new Error('The upload connection failed. Check your connection and retry.');
@@ -318,20 +428,28 @@
         }
         await verifyUploadedObject(objectPath, file);
       } catch (error) {
+        error.resource = 'storage';
+        error.bucket = bucket;
         await cleanupObjects([removeObjects('brochures', [objectPath])], error);
         throw error;
       }
       return objectPath;
     }
 
-    const url = new URL(`/storage/v1/object/${bucket}/${objectPath.split('/').map(encodeURIComponent).join('/')}`, config().url);
-    await uploadWithXhr(url.href, 'POST', file, {
-      apikey: config().anonKey,
-      Authorization: `Bearer ${state.session.access_token}`,
-      'Content-Type': contentType,
-      'x-upsert': 'false'
-    }, onProgress, signal);
-    return objectPath;
+    try {
+      const url = new URL(`/storage/v1/object/${bucket}/${objectPath.split('/').map(encodeURIComponent).join('/')}`, config().url);
+      await uploadWithXhr(url.href, 'POST', file, {
+        apikey: config().anonKey,
+        Authorization: `Bearer ${state.session.access_token}`,
+        'Content-Type': contentType,
+        'x-upsert': 'false'
+      }, onProgress, signal);
+      return objectPath;
+    } catch (error) {
+      error.resource = 'storage';
+      error.bucket = bucket;
+      throw error;
+    }
   }
 
   async function removeObjects(bucket, paths) {
@@ -540,6 +658,7 @@
           <label class="field">Category<select data-queue-category="${escapeHtml(item.id)}"${['uploading', 'retrying'].includes(item.status) ? ' disabled' : ''}>${categoryOptions(item.category)}</select></label>
         </div>` : `<p class="muted">${escapeHtml(item.title || titleFromFileName(item.file.name))} · ${escapeHtml(item.category || 'Other')}</p>`}
       ${item.duplicateWarning ? '<p class="field-warning" role="status">A brochure with the same filename and size already exists. Review before continuing.</p>' : ''}
+      ${item.coverWarning ? '<p class="field-warning" role="status">The PDF uploaded, but its cover could not be generated. An icon will be shown instead. (W-COVER)</p>' : ''}
       <progress max="100" value="${Number(item.progress) || 0}" aria-label="Upload progress for ${escapeHtml(item.file.name)}"></progress>
       ${item.error ? `<p class="field-error" role="alert">${escapeHtml(item.error)}</p>` : ''}
     </article>`).join('');
@@ -567,7 +686,10 @@
     let filePath = item.filePath || `${crypto.randomUUID()}.pdf`;
     item.filePath = filePath;
     const uploaded = { pdf: false, cover: null };
+    let recordAttempted = false;
+    item.coverWarning = false;
     try {
+      await authorizeUploadAttempt();
       filePath = await uploadObject('brochures', filePath, file, 'application/pdf', null, item.controller.signal, item);
       item.filePath = filePath;
       uploaded.pdf = true;
@@ -576,7 +698,9 @@
       let generated;
       try {
         generated = await createCover(file);
-      } catch {
+      } catch (error) {
+        coverWarning(error);
+        item.coverWarning = true;
         generated = null;
       }
       if (generated) {
@@ -590,6 +714,7 @@
         file_path: filePath, file_name: cleanName, file_size: file.size, page_count: pageCount,
         cover_path: coverPath, is_featured: false, sort_order: 0, status: 'draft'
       };
+      recordAttempted = true;
       await rest('/rest/v1/brochures', { method: 'POST', body: record, headers: { Prefer: 'return=minimal' } });
       item.status = 'done';
       item.progress = 100;
@@ -601,6 +726,10 @@
       return true;
     } catch (error) {
       const leftovers = [];
+      if (recordAttempted) {
+        const query = new URLSearchParams({ id: `eq.${id}` });
+        leftovers.push(rest('/rest/v1/brochures', { method: 'DELETE', query }));
+      }
       if (uploaded.pdf) leftovers.push(removeObjects('brochures', [filePath]));
       if (uploaded.cover) leftovers.push(removeObjects('brochure-covers', [uploaded.cover]));
       await cleanupObjects(leftovers, error);
@@ -624,14 +753,20 @@
     } catch (error) {
       item.status = error.name === 'AbortError' ? 'cancelled' : 'failed';
       item.statusText = item.status === 'cancelled' ? 'Cancelled' : 'Failed';
-      item.error = error.message || 'This file could not be uploaded.';
+      if (item.status === 'cancelled') {
+        item.error = 'Upload cancelled.';
+      } else {
+        const issue = uploadIssue(error);
+        item.error = `${issue.message} (${issue.code})`;
+      }
     }
     if (item.status === 'done') {
       try {
         await loadBrochures();
         void renderRows();
       } catch (error) {
-        showNotice(`The upload completed, but the brochure list could not be refreshed: ${error.message}`, 'error');
+        const issue = uploadIssue(error);
+        showNotice(`The upload completed, but the brochure list could not be refreshed: ${issue.message}`, 'error', issue.code);
       }
     }
     renderQueue();
@@ -686,6 +821,7 @@
     const pdfFile = original ? null : form.elements.pdf.files[0];
     if (!original && !pdfFile) throw new Error('Choose a PDF file for this brochure.');
     if (pdfFile) await validatePdf(pdfFile);
+    if (pdfFile) await authorizeUploadAttempt();
     const brochureId = original?.id || crypto.randomUUID();
     let filePath = original?.file_path || null;
     let fileSize = original?.file_size || null;
@@ -693,6 +829,8 @@
     let pageCount = original?.page_count || null;
     let generatedCoverBlob = null;
     let createdPdfPath = false;
+    let coverGenerationWarning = false;
+    let recordAttempted = false;
     if (pdfFile) {
       filePath = await uploadObject('brochures', null, pdfFile, 'application/pdf', () => {});
       createdPdfPath = true;
@@ -702,7 +840,9 @@
         const generated = await createCover(pdfFile);
         pageCount = generated.pageCount;
         generatedCoverBlob = generated.blob;
-      } catch {
+      } catch (error) {
+        coverWarning(error);
+        coverGenerationWarning = true;
         pageCount = null;
       }
     }
@@ -772,12 +912,17 @@
           method: 'PATCH', query, body: record, headers: { Prefer: 'return=minimal' }
         });
       } else {
+        recordAttempted = true;
         await rest('/rest/v1/brochures', {
           method: 'POST', body: record, headers: { Prefer: 'return=minimal' }
         });
       }
     } catch (error) {
       const cleanup = [];
+      if (recordAttempted) {
+        const query = new URLSearchParams({ id: `eq.${brochureId}` });
+        cleanup.push(rest('/rest/v1/brochures', { method: 'DELETE', query }));
+      }
       if (createdPdfPath) cleanup.push(removeObjects('brochures', [filePath]));
       if (newCoverPath) {
         cleanup.push(removeObjects('brochure-covers', [newCoverPath]));
@@ -787,7 +932,9 @@
     }
     if (newCoverPath && original?.cover_path) await removeObjects('brochure-covers', [original.cover_path]);
     if (!isCurrentView(token)) return;
-    refreshList(token, 'Brochure saved.');
+    refreshList(token, coverGenerationWarning
+      ? 'Brochure saved. Its cover could not be generated, so an icon will be shown. (W-COVER)'
+      : 'Brochure saved.', 'success', coverGenerationWarning ? 'W-COVER' : undefined);
   }
 
   function renderEditor(id = null, token = state.viewToken) {
@@ -841,7 +988,8 @@
       const button = form.querySelector('[type="submit"]');
       button.disabled = true;
       saveBrochure(event, original, token).catch(error => {
-        if (isCurrentView(token)) showNotice(error.message || 'The brochure could not be saved.', 'error');
+        const issue = uploadIssue(error);
+        if (isCurrentView(token)) showNotice(issue.message, 'error', issue.code);
         button.disabled = false;
       });
     });
@@ -851,19 +999,27 @@
     const original = state.rows.find(row => row.id === id);
     if (!original) throw new Error('That brochure could not be found.');
     await validatePdf(file);
+    await authorizeUploadAttempt();
     let path = null;
     let coverPath = null;
     let pageCount = null;
+    let recordAttempted = false;
     const query = new URLSearchParams({ id: `eq.${id}` });
     try {
       path = await uploadObject('brochures', null, file, 'application/pdf', () => {});
       let generated;
-      try { generated = await createCover(file); } catch { generated = null; }
+      try {
+        generated = await createCover(file);
+      } catch (error) {
+        coverWarning(error);
+        generated = null;
+      }
       if (generated) {
         pageCount = generated.pageCount;
         coverPath = `${crypto.randomUUID()}.webp`;
         await uploadObject('brochure-covers', coverPath, generated.blob, 'image/webp', () => {});
       }
+      recordAttempted = true;
       await rest('/rest/v1/brochures', {
         method: 'PATCH', query,
         body: {
@@ -876,6 +1032,23 @@
         headers: { Prefer: 'return=minimal' }
       });
     } catch (error) {
+      if (recordAttempted) {
+        try {
+          await rest('/rest/v1/brochures', {
+            method: 'PATCH', query,
+            body: {
+              file_path: original.file_path,
+              file_name: original.file_name,
+              file_size: original.file_size,
+              page_count: original.page_count,
+              cover_path: original.cover_path
+            },
+            headers: { Prefer: 'return=minimal' }
+          });
+        } catch (rollbackError) {
+          error.message = `${error.message} The previous brochure record could not be restored: ${rollbackError.message}`;
+        }
+      }
       const cleanup = [removeObjects('brochures', [path])];
       if (coverPath) cleanup.push(removeObjects('brochure-covers', [coverPath]));
       await cleanupObjects(cleanup, error);
@@ -884,7 +1057,10 @@
     await removeObjects('brochures', [original.file_path]);
     if (original.cover_path) await removeObjects('brochure-covers', [original.cover_path]);
     if (!isCurrentView(token)) return;
-    refreshList(token, 'The PDF was replaced. Its slug and other brochure details were kept.');
+    refreshList(token, coverPath
+      ? 'The PDF was replaced. Its slug and other brochure details were kept.'
+      : 'The PDF was replaced. Its cover could not be generated, so an icon will be shown. (W-COVER)',
+    'success', coverPath ? undefined : 'W-COVER');
   }
 
   async function toggleStatus(id, status, token = state.viewToken) {
@@ -1206,7 +1382,8 @@
         const file = target.files[0];
         target.value = '';
         try { await replaceFile(id, file, token); } catch (error) {
-          if (isCurrentView(token)) showNotice(error.message || 'The PDF could not be replaced.', 'error');
+          const issue = uploadIssue(error);
+          if (isCurrentView(token)) showNotice(issue.message, 'error', issue.code);
         }
       }
     }, { signal });

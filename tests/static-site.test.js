@@ -6,6 +6,7 @@ const path = require('node:path');
 const {
   auditPublishedSite,
   buildStaticSite,
+  validateGeoapifyPublicKey,
   validateSupabaseConfig
 } = require('../scripts/build-static-site');
 
@@ -19,10 +20,12 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const secretSentinel = 'STATIC_BUILD_SECRET_SENTINEL';
   const previousWeb3Key = process.env.WEB3FORMS_ACCESS_KEY;
   const previousServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const previousGeoapifyPublicKey = process.env.GEOAPIFY_PUBLIC_API_KEY;
   const originalLog = console.log;
   const buildLogs = [];
   process.env.WEB3FORMS_ACCESS_KEY = secretSentinel;
   process.env.SUPABASE_SERVICE_ROLE_KEY = secretSentinel;
+  process.env.GEOAPIFY_PUBLIC_API_KEY = 'public-key-test-fixture';
   console.log = (...values) => buildLogs.push(values.join(' '));
   try {
     await buildStaticSite({
@@ -35,6 +38,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
     else process.env.WEB3FORMS_ACCESS_KEY = previousWeb3Key;
     if (previousServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previousServiceRoleKey;
+    if (previousGeoapifyPublicKey === undefined) delete process.env.GEOAPIFY_PUBLIC_API_KEY;
+    else process.env.GEOAPIFY_PUBLIC_API_KEY = previousGeoapifyPublicKey;
   }
   assert.doesNotMatch(buildLogs.join('\n'), new RegExp(secretSentinel));
 
@@ -75,6 +80,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(api['/api/public/settings'].favicon, '/assets/images/favicon.png');
   assert.match(home, /supabase-js@2\.119\.2/);
   assert.match(config, /https:\/\/test-project\.supabase\.co/);
+  assert.match(config, /window\.ISH_GEOAPIFY_CONFIG = \{"apiKey":"public-key-test-fixture"\}/);
   assert.equal(/sb_publishable_[A-Za-z0-9_-]+/.test(config), true);
   assert.equal(/YOUR_PROJECT_REF|YOUR_SUPABASE_ANON_KEY|sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config), false);
   assert.equal(fs.existsSync(path.join(output, 'property.html')), true);
@@ -123,9 +129,26 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.doesNotMatch(adminLogin, /src="\/js\/supabase-client\.js"/);
   assert.doesNotMatch(adminDashboard, /src="\/js\/supabase-client\.js"/);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'supabase-dashboard.js')), true);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'brochures-admin.js')), true);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'admin-ui.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.min.mjs')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.worker.min.mjs')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'brochure-limits.mjs')), true);
+  const dashboardScripts = [...adminDashboard.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)]
+    .map(match => match[1]);
+  const scriptPosition = source => dashboardScripts.indexOf(source);
+  assert.ok(scriptPosition('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js') <
+    scriptPosition('/config.js'));
+  assert.ok(scriptPosition('/config.js') < scriptPosition('/assets/js/supabase-client.js'));
+  assert.ok(scriptPosition('/assets/js/supabase-client.js') <
+    scriptPosition('/admin-api/supabase-dashboard.js'));
+  assert.ok(scriptPosition('/admin-api/supabase-dashboard.js') <
+    scriptPosition('/admin-api/brochures-admin.js'));
+  assert.ok(scriptPosition('/admin-api/brochures-admin.js') <
+    scriptPosition('/admin-api/admin-ui.js'));
+  for (const script of dashboardScripts.filter(source => source.startsWith('/'))) {
+    assert.equal(fs.existsSync(path.join(output, script.slice(1))), true, script);
+  }
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'geocoder-config.js')), false);
   assert.equal(api['/api/public/brochures'], undefined);
   const worker = fs.readFileSync(path.join(root, 'worker', 'index.mjs'), 'utf8');
@@ -134,13 +157,12 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'assets', 'js', 'leaflet.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'js', 'leaflet.markercluster.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'assets', 'css', 'MarkerCluster.Default.css')), true);
-  assert.match(adminGeocoder, /https:\/\/photon\.komoot\.io\/api\//);
-  assert.doesNotMatch(adminGeocoder, /api\.geoapify\.com/);
+  assert.match(adminGeocoder, /https:\/\/api\.geoapify\.com\/v1\/geocode\//);
+  assert.doesNotMatch(adminGeocoder, /apiKey=|public-key-test-fixture/);
   assert.doesNotMatch(publicListingsEngine, /api\.geoapify\.com|photon\.komoot\.io/);
   assert.doesNotMatch(`${home}\n${about}\n${config}`, /api\.geoapify\.com|photon\.komoot\.io/);
-  assert.match(headers, /\/admin-api\/\*[\s\S]*?https:\/\/photon\.komoot\.io/);
-  assert.doesNotMatch(headers, /api\.geoapify\.com/);
-  assert.doesNotMatch(headers.split('/admin-api/*')[0], /photon\.komoot\.io/);
+  assert.match(headers, /\/admin-api\/\*[\s\S]*?https:\/\/api\.geoapify\.com/);
+  assert.doesNotMatch(headers.split('/admin-api/*')[0], /api\.geoapify\.com/);
   assert.match(robots, /Disallow: \/admin-api\//);
   assert.equal(version, buildCommit);
   assert.match(version, /^[a-f0-9]{40}$/i);
@@ -188,6 +210,27 @@ test('Cloudflare build rejects missing and placeholder Supabase configuration', 
     }),
     /never a secret, service_role, or private key/
   );
+});
+
+test('Cloudflare build requires the public Geoapify build variable without exposing its value', async () => {
+  const previousGeoapifyPublicKey = process.env.GEOAPIFY_PUBLIC_API_KEY;
+  delete process.env.GEOAPIFY_PUBLIC_API_KEY;
+  try {
+    await assert.rejects(
+      buildStaticSite({
+        url: 'https://test-project.supabase.co',
+        anonKey: 'sb_publishable_TEST_BUILD_VALUE'
+      }),
+      /Missing or invalid build variable: GEOAPIFY_PUBLIC_API_KEY/
+    );
+    assert.throws(
+      () => validateGeoapifyPublicKey(''),
+      /Missing or invalid build variable: GEOAPIFY_PUBLIC_API_KEY/
+    );
+  } finally {
+    if (previousGeoapifyPublicKey === undefined) delete process.env.GEOAPIFY_PUBLIC_API_KEY;
+    else process.env.GEOAPIFY_PUBLIC_API_KEY = previousGeoapifyPublicKey;
+  }
 });
 
 test('published-site audit detects secret key markers and private key material', () => {

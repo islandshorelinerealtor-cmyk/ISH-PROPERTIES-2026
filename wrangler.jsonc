@@ -4,12 +4,18 @@
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-25",
   "workers_dev": true,
-  "keep_vars": true,
+  "preview_urls": false,
   "assets": {
     "directory": "./cloudflare-site",
     "binding": "ASSETS",
     "run_worker_first": true,
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page"
+  },
+  "vars": {
+    "SITE_URL": "https://ish-properties-2026.islandshorelinerealtor.workers.dev",
+    "SUPABASE_URL": "https://abyskppbjlrhmnjofoni.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_DXeBfMIYNYGjPb_4BcJ4zg_9-N4RmeB",
+    "WEB3FORMS_ACCESS_KEY": "37f2105d-7ba1-4f34-8d5a-42f4e517a6dd"
   }
 }

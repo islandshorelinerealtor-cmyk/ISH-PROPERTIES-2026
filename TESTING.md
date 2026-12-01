@@ -70,14 +70,16 @@ For brochures, repeat the read/write checks at `/rest/v1/brochures`, test both S
 
 ### Brochure acceptance checks
 
-1. Sign in with an allowlisted verified Google account and upload five real PDFs. Confirm each card has an independent progress bar and cancellation/retry, and that failures do not block other files.
-2. Test a renamed JPG with a `.pdf` extension, a PDF above 25 MiB, a file with an invalid `%PDF-` signature, and a duplicate filename/file-size pair; each must be rejected before it becomes a brochure row.
-3. Confirm titles are cleaned from filenames, slugs are unique, page counts and automatic covers are generated when possible, and manual cover uploads replace the generated cover.
-4. Edit brochure fields; publish/unpublish, sort, feature one, link one to a published property, replace a PDF without changing its slug, and delete records. Confirm replaced/deleted Storage objects disappear.
-5. Test direct anonymous REST and Storage calls using only the publishable key. An authenticated Google account not in `admin_emails` must be unable to read drafts or write rows/files.
-6. On `/brochures/`, verify published-only results, search, categories, A–Z/newest/featured ordering, URL state, 12-item pagination, PDF View, original-filename Download, property links, download counter/dataLayer event, and both empty and network-error states.
-7. Check 1440, 1024, 768 and 390 CSS pixels; inspect browser console and page source. Confirm no secrets are present and that the only browser-visible Supabase credential is the public project URL/publishable key in `public/config.js`.
-8. Delete every test brochure and its two possible Storage objects. Confirm the final `public.brochures` table contains zero rows.
+1. Sign in with an allowlisted verified Google account and upload a small real PDF. Confirm it appears in the admin list as a draft with a generated cover; if pdf.js cannot render it, the upload must still complete with an icon and `W-COVER`.
+2. Publish the draft, open it on `/brochures/`, view and download it, then replace the PDF without changing its slug and delete it. Confirm the replaced and deleted PDF/cover objects disappear from Storage.
+3. Test a renamed `.jpg`, a zero-byte file, a PDF above 25 MiB, a file with an invalid `%PDF-` signature, and a duplicate filename/file-size pair; each must be rejected before it becomes a brochure row, with the form/button returning to an enabled state.
+4. Upload several real PDFs. Confirm each card has an independent progress bar and cancellation/retry, and that failures do not block other files.
+5. Confirm titles are cleaned from filenames, slugs are unique, page counts and automatic covers are generated when possible, and manual cover uploads replace the generated cover.
+6. Edit brochure fields; publish/unpublish, sort, feature one, and link one to a published property.
+7. Test direct anonymous REST and Storage calls using only the publishable key. An authenticated Google account not in `admin_emails` must be unable to read drafts or write rows/files.
+8. On `/brochures/`, verify published-only results, search, categories, A–Z/newest/featured ordering, URL state, 12-item pagination, PDF View, original-filename Download, property links, download counter/dataLayer event, and both empty and network-error states.
+9. Check 1440, 1024, 768 and 390 CSS pixels; inspect browser console and page source. Confirm no secrets are present and that the only browser-visible Supabase credential is the public project URL/publishable key in `public/config.js`.
+10. Delete every test brochure and its two possible Storage objects. Confirm the final `public.brochures` table contains zero rows.
 
 The checks requiring a live Supabase project, authenticated Google accounts, real PDFs, and browser-device emulation must be run by the project owner after applying the SQL and configuring `public/config.js`. Do not leave test brochures or files in production.
 
@@ -85,9 +87,9 @@ The checks requiring a live Supabase project, authenticated Google accounts, rea
 
 ## Results for this workspace
 
-- Automated local checks: **passed** — `npm test` (53 tests, 53 passed).
-- Static Cloudflare build and local-link audit: **passed** — `npm run build:cloudflare`.
+- Automated local checks: `npm test` ran the admin no-undef lint and 93 tests; **92 passed, 1 failed**. The remaining failure is the existing Vercel configuration test parsing `vercel.json`, which currently begins with JSON comments and is not valid JSON.
+- Cloudflare static asset checks: **passed** in the test build. A standalone `npm run build:cloudflare` is currently blocked because `GEOAPIFY_PUBLIC_API_KEY` is absent from the local build environment.
 - Supabase public-key/RLS/Storage checks: **not run**; these require applying the SQL to the live project.
 - Google allowlisted/non-allowlisted account checks: **not run**; these require configured OAuth and operator-controlled accounts.
-- Live brochure table/storage cleanup check: **not verifiable from this workspace**; it requires access to the Supabase project. No brochure rows or files were created by the build or tests.
+- Live brochure table/storage cleanup check: **not verifiable from this workspace**; the open staging page has no signed-in admin session. No brochure rows or files were created by the build or tests.
 - Production deployment: **not performed**.

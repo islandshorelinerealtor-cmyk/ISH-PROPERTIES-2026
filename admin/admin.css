@@ -540,7 +540,7 @@ fieldset legend, .listing-editor legend { padding: 0 5px; color: var(--ink); fon
 .location-suggestions { display: grid; max-height: 220px; overflow-y: auto; margin-top: 5px; border: 1px solid var(--line); border-radius: var(--radius-control); background: #fff; box-shadow: var(--shadow-card); }
 .location-suggestion { width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .location-suggestion:last-child { border-bottom: 0; }
-.location-suggestion:hover, .location-suggestion:focus-visible { background: var(--info-bg); }
+.location-suggestion:hover, .location-suggestion:focus-visible, .location-suggestion[aria-selected="true"] { background: var(--info-bg); }
 .listing-coordinates { padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-control); }
 .listing-coordinates > summary { color: var(--ink); font-weight: 650; cursor: pointer; }
 .listing-coordinates > p { margin: 10px 0; }

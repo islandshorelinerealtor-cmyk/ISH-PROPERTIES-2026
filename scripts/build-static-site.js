@@ -433,6 +433,13 @@ function validateSupabaseConfig(config) {
   return { url: config.url, anonKey: config.anonKey };
 }
 
+function validateGeoapifyPublicKey(value = process.env.GEOAPIFY_PUBLIC_API_KEY) {
+  if (typeof value !== 'string' || !value.trim() || /YOUR_|placeholder/i.test(value)) {
+    throw new Error('Missing or invalid build variable: GEOAPIFY_PUBLIC_API_KEY');
+  }
+  return value.trim();
+}
+
 function readSupabaseConfig() {
   const contents = fs.readFileSync(supabaseConfigPath, 'utf8');
   const readString = name => {
@@ -636,6 +643,7 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
 
 async function buildStaticSite(configOverride) {
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
+  const geoapifyPublicApiKey = validateGeoapifyPublicKey();
   fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   fs.mkdirSync(outputDirectory, { recursive: true });
 
@@ -654,7 +662,8 @@ async function buildStaticSite(configOverride) {
   copyAdminSite();
   fs.writeFileSync(
     path.join(outputDirectory, 'config.js'),
-    `window.ISH_SUPABASE_CONFIG = ${JSON.stringify(supabaseConfig, null, 2)};\n`
+    `window.ISH_SUPABASE_CONFIG = ${JSON.stringify(supabaseConfig, null, 2)};\n` +
+    `window.ISH_GEOAPIFY_CONFIG = ${JSON.stringify({ apiKey: geoapifyPublicApiKey })};\n`
   );
   rewritePublishedCss(outputDirectory);
 
@@ -782,7 +791,7 @@ async function buildStaticSite(configOverride) {
     '/admin-api/*',
     '  Cache-Control: no-store',
     '  X-Robots-Tag: noindex, nofollow',
-    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com https://photon.komoot.io; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
+    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com https://api.geoapify.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
     '',
     '/config.js',
     '  Cache-Control: no-store',
@@ -851,5 +860,6 @@ module.exports = {
   auditPublishedSite,
   buildStaticSite,
   pageFiles,
+  validateGeoapifyPublicKey,
   validateSupabaseConfig
 };

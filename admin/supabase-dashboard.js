@@ -82,7 +82,7 @@
     notice.textContent = '';
     notice.className = 'notice';
   };
-  const clientFor = () => client || (client = window.ISHSupabase.getClient());
+  const clientFor = () => window.ISHSupabase.getClient();
   const isCurrentView = token => token === viewGeneration;
   const viewRouter = {
     isCurrent: isCurrentView,
@@ -593,9 +593,9 @@
         ${inputField('Features (comma or newline separated)', 'features', (record?.features || []).join(', '), { textarea: true })}
         <div class="field wide location-search-field">
           <label for="listing-location-search">Find location</label>
-          <div class="location-search-controls"><input id="listing-location-search" type="search" autocomplete="off" value="${escapeHtml([record?.address, record?.area, record?.city, record?.state].filter(Boolean).join(', '))}" placeholder="Enter an address, estate or landmark"><button id="listing-location-search-button" class="button button-outline" type="button">Find location</button></div>
-          <div id="listing-location-suggestions" class="location-suggestions" role="listbox" hidden></div>
-          <small id="listing-location-message" role="status" aria-live="polite">Search manually; results are not saved until you confirm the pin. Photon is a public instance with fair-use limits.</small>
+          <div class="location-search-controls"><input id="listing-location-search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="listing-location-suggestions" autocomplete="off" value="${escapeHtml([record?.address, record?.area, record?.city, record?.state].filter(Boolean).join(', '))}" placeholder="Enter an address, estate or landmark"><button id="listing-location-search-button" class="button button-outline" type="button">Find location</button></div>
+          <div id="listing-location-suggestions" class="location-suggestions" role="listbox" aria-label="Address suggestions" hidden></div>
+          <small id="listing-location-message" role="status" aria-live="polite">Start typing to search Nigeria, with results biased toward Lagos. You can enter the address manually if there is no match.</small>
           <p class="map-attribution">© OpenStreetMap contributors</p>
         </div>
         <div class="field wide"><div id="listing-location-map" class="listing-location-map" role="application" aria-label="Choose property location on map"></div><p class="map-attribution">© OpenStreetMap contributors</p></div>
@@ -625,7 +625,10 @@
     slugField.value = record?.slug || slugify(titleField.value);
     let map;
     let marker = null;
-    let searching = false;
+    let searchSequence = 0;
+    let searchTimer = null;
+    let reverseSequence = 0;
+    let countryVerified = !hasValidCoordinates(record?.lat, record?.lng);
     let locationSource = record?.geocode_source || 'manual';
     let locationPrecision = record?.location_precision || 'exact';
     let pinRequiresConfirmation = ['geoapify', 'photon'].includes(locationSource) && !record?.geocoded_at;
@@ -639,6 +642,7 @@
     const longitudeField = form.elements.lng;
     const confirmedField = $('#listing-location-confirmed', form);
     const coordinateWarning = $('#listing-coordinate-warning', form);
+    let activeSuggestion = -1;
     const setLocationMessage = message => { locationMessage.textContent = message; };
     const updateCoordinateWarning = () => {
       coordinateWarning.textContent = window.ISHLocationGeocoder.looksLikeSwappedNigeriaCoordinates(
@@ -665,12 +669,51 @@
         marker.on('dragend', () => {
           const moved = marker.getLatLng();
           setPin(moved.lat, moved.lng, null, true);
-          setLocationMessage('Pin moved manually; coordinates will be saved as exact.');
+          verifyPin(moved.lat, moved.lng);
         });
       } else {
         marker.setLatLng(point);
       }
       if (zoom != null) map.setView(point, zoom);
+    };
+    const verifyPin = async (latitude, longitude) => {
+      const request = ++reverseSequence;
+      countryVerified = false;
+      if (!window.ISHLocationGeocoder.isWithinNigeriaBounds(latitude, longitude)) {
+        setLocationMessage('That pin is outside Nigeria. Move it to a location in Nigeria, or save the address without coordinates.');
+        return;
+      }
+      setLocationMessage('Checking the pin is inside Nigeria…');
+      try {
+        const result = await window.ISHLocationGeocoder.reverse(latitude, longitude);
+        if (!isCurrentView(token) || request !== reverseSequence) return;
+        if (result.countryCode !== 'ng') {
+          setLocationMessage('That pin is outside Nigeria. Move it to a location in Nigeria, or save the address without coordinates.');
+          return;
+        }
+        countryVerified = true;
+        if (result.label) {
+          addressField.value = result.label;
+          locationSearch.value = result.label;
+        }
+        form.elements.area.value = result.area;
+        form.elements.city.value = result.city;
+        form.elements.state.value = result.state;
+        form.elements.country.value = result.country || 'Nigeria';
+        locationSource = result.source;
+        locationPrecision = result.precision;
+        setLocationMessage('Pin checked inside Nigeria. Review the filled address and confirm before saving.');
+      } catch (error) {
+        if (!isCurrentView(token) || request !== reverseSequence) return;
+        const message = error.code === 'quota'
+          ? 'Geoapify rate limit reached. Retry later, or save the address without coordinates.'
+          : error.code === 'timeout'
+            ? 'Pin check timed out. Retry, or save the address without coordinates.'
+            : error.code === 'not_found'
+              ? 'No address was found for this pin. Move it to a clearer location, or save without coordinates.'
+              : 'The pin could not be checked. Retry, or save the address without coordinates.';
+        setLocationMessage(message);
+      }
     };
     if (window.L) {
       const hasLocation = hasValidCoordinates(record?.lat, record?.lng);
@@ -681,70 +724,62 @@
         maxZoom: 19,
         attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
-      if (hasLocation) setPin(record.lat, record.lng, null, false);
+      if (hasLocation) {
+        setPin(record.lat, record.lng, null, false);
+        verifyPin(record.lat, record.lng);
+      }
       map.on('click', event => {
         setPin(event.latlng.lat, event.latlng.lng, Math.max(map.getZoom(), 15));
-        setLocationMessage('Pin placed manually; coordinates will be saved as exact.');
+        verifyPin(event.latlng.lat, event.latlng.lng);
       });
       editorMap = map;
     }
     const runLocationSearch = async () => {
-      if (searching) return;
       const query = locationSearch.value.trim();
       if (query.length < 3) {
         setLocationMessage('Enter at least 3 characters to search.');
         return;
       }
-      searching = true;
+      const request = ++searchSequence;
       locationSearchButton.disabled = true;
       try {
         const result = await window.ISHLocationGeocoder.search(query);
-        if (!isCurrentView(token)) return;
+        if (!isCurrentView(token) || request !== searchSequence || query !== locationSearch.value.trim()) return;
         suggestionFeatures = result.results;
+        activeSuggestion = -1;
         if (!result.results.length) {
           locationSuggestions.replaceChildren();
           locationSuggestions.hidden = true;
-          setLocationMessage('No matching locations were found. Photon is a public instance with fair-use limits; try a more specific address.');
+          locationSearch.setAttribute('aria-expanded', 'false');
+          locationSearch.removeAttribute('aria-activedescendant');
+          setLocationMessage('No matching Nigerian locations were found. Try a nearby landmark, enter the address manually, or place the pin on the map.');
           return;
         }
         locationSuggestions.innerHTML = result.results.map((item, index) =>
-          `<button type="button" class="location-suggestion" role="option" data-location-index="${index}">${escapeHtml(item.label)} <small>${escapeHtml(item.precision)}</small></button>`
+          `<button id="listing-location-option-${index}" type="button" class="location-suggestion" role="option" aria-selected="false" tabindex="-1" data-location-index="${index}">${escapeHtml(item.label)} <small>${escapeHtml(item.precision)}</small></button>`
         ).join('');
         locationSuggestions.hidden = false;
-        setLocationMessage('Choose a result, inspect the pin, and confirm it before saving. Photon is a public instance with fair-use limits.');
+        locationSearch.setAttribute('aria-expanded', 'true');
+        setLocationMessage('Choose a result, inspect the pin, and confirm it before saving.');
       } catch (error) {
-        if (!isCurrentView(token)) return;
+        if (!isCurrentView(token) || request !== searchSequence) return;
         setLocationMessage(error.code === 'quota'
-          ? 'Photon rate limit reached. Wait before searching again.'
+          ? 'Geoapify rate limit reached. Wait before searching again, or enter the address manually.'
           : error.code === 'timeout'
             ? 'Address search timed out. Try again.'
-            : 'Address search failed due to a network error. Try again.');
+            : 'Address search is unavailable. Enter the address manually or place the pin on the map.');
       } finally {
-        searching = false;
-        locationSearchButton.disabled = false;
+        if (request === searchSequence) locationSearchButton.disabled = false;
       }
     };
-    locationSearchButton.addEventListener('click', runLocationSearch);
-    locationSearch.addEventListener('input', () => {
-      suggestionFeatures = [];
-      locationSuggestions.replaceChildren();
-      locationSuggestions.hidden = true;
-      setLocationMessage(locationSearch.value.trim().length < 3
-        ? 'Enter at least 3 characters to search.'
-        : 'Press Enter or select Find location to search.');
-    });
-    locationSearch.addEventListener('keydown', event => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        runLocationSearch();
-      }
-    });
-    locationSuggestions.addEventListener('click', event => {
-      const option = event.target.closest('[data-location-index]');
-      if (!option) return;
-      const index = Number(option.dataset.locationIndex);
+    const chooseSuggestion = index => {
       const result = suggestionFeatures[index];
       if (!result) return;
+      if (result.countryCode !== 'ng' ||
+          !window.ISHLocationGeocoder.isWithinNigeriaBounds(result.lat, result.lng)) {
+        setLocationMessage('That result could not be verified inside Nigeria. Choose another result or enter the address manually.');
+        return;
+      }
       addressField.value = result.label;
       locationSearch.value = result.label;
       form.elements.area.value = result.area;
@@ -753,15 +788,73 @@
       form.elements.country.value = result.country || 'Nigeria';
       locationSource = result.source;
       locationPrecision = result.precision;
+      countryVerified = true;
       pinRequiresConfirmation = true;
       confirmedField.checked = false;
       locationSuggestions.replaceChildren();
       locationSuggestions.hidden = true;
       locationSearch.setAttribute('aria-expanded', 'false');
+      locationSearch.removeAttribute('aria-activedescendant');
+      activeSuggestion = -1;
       setPin(result.lat, result.lng, 16, false);
       setLocationMessage(result.precision === 'exact'
         ? `Pin selected (${result.precision}). Inspect it and confirm before saving.`
         : `Pin selected (${result.precision}). Please drag the pin to the exact spot, then confirm before saving.`);
+    };
+    const requestLocationSearch = () => {
+      clearTimeout(searchTimer);
+      runLocationSearch();
+    };
+    locationSearchButton.addEventListener('click', requestLocationSearch);
+    locationSearch.addEventListener('input', () => {
+      searchSequence += 1;
+      clearTimeout(searchTimer);
+      locationSearchButton.disabled = false;
+      suggestionFeatures = [];
+      activeSuggestion = -1;
+      locationSuggestions.replaceChildren();
+      locationSuggestions.hidden = true;
+      locationSearch.setAttribute('aria-expanded', 'false');
+      locationSearch.removeAttribute('aria-activedescendant');
+      const query = locationSearch.value.trim();
+      if (query.length < 3) {
+        setLocationMessage('Enter at least 3 characters to search.');
+        return;
+      }
+      setLocationMessage('Searching Nigerian addresses…');
+      searchTimer = setTimeout(runLocationSearch, 300);
+    });
+    locationSearch.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (!suggestionFeatures.length) return;
+        event.preventDefault();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        activeSuggestion = (activeSuggestion + direction + suggestionFeatures.length) % suggestionFeatures.length;
+        locationSuggestions.querySelectorAll('[role="option"]').forEach((option, index) => {
+          const selected = index === activeSuggestion;
+          option.setAttribute('aria-selected', String(selected));
+          if (selected) locationSearch.setAttribute('aria-activedescendant', option.id);
+        });
+        return;
+      }
+      if (event.key === 'Escape') {
+        locationSuggestions.replaceChildren();
+        locationSuggestions.hidden = true;
+        locationSearch.setAttribute('aria-expanded', 'false');
+        locationSearch.removeAttribute('aria-activedescendant');
+        activeSuggestion = -1;
+        return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (activeSuggestion >= 0) chooseSuggestion(activeSuggestion);
+        else requestLocationSearch();
+      }
+    });
+    locationSuggestions.addEventListener('click', event => {
+      const option = event.target.closest('[data-location-index]');
+      if (!option) return;
+      chooseSuggestion(Number(option.dataset.locationIndex));
     });
     $('#listing-coordinate-override', form).addEventListener('change', event => {
       latitudeField.readOnly = !event.target.checked;
@@ -777,10 +870,12 @@
         locationPrecision = null;
         pinRequiresConfirmation = false;
         confirmedField.checked = true;
+        countryVerified = true;
+        reverseSequence += 1;
         setLocationMessage('Coordinates cleared. You can save the listing without a map pin.');
       } else if (hasValidCoordinates(latitude, longitude)) {
         setPin(latitude, longitude, 15);
-        setLocationMessage('Manual coordinates updated.');
+        verifyPin(latitude, longitude);
       }
     };
     latitudeField.addEventListener('change', updateManualPin);
@@ -819,6 +914,7 @@
       locationPrecision,
       locationSource,
       pinRequiresConfirmation,
+      countryVerified,
       confirmed: confirmedField.checked
     })));
   }
@@ -948,6 +1044,12 @@
       if ((record.lat == null) !== (record.lng == null)) throw new Error('Enter both latitude and longitude, or leave both blank.');
       if (record.lat != null && (record.lat < -90 || record.lat > 90)) throw new Error('Latitude must be between -90 and 90.');
       if (record.lng != null && (record.lng < -180 || record.lng > 180)) throw new Error('Longitude must be between -180 and 180.');
+      if (record.lat != null && !window.ISHLocationGeocoder.isWithinNigeriaBounds(record.lat, record.lng)) {
+        throw new Error('Coordinates must be within Nigeria.');
+      }
+      if (record.lat != null && !locationState.countryVerified) {
+        throw new Error('Check that the map pin is inside Nigeria before saving, or clear the coordinates to save the address without a pin.');
+      }
       if (locationState.pinRequiresConfirmation && !locationState.confirmed) {
         throw new Error('Inspect the geocoded pin and confirm its position before saving.');
       }

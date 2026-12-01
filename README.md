@@ -27,7 +27,17 @@ npm run build:cloudflare
 npm run deploy:cloudflare
 ```
 
-For Cloudflare Workers Builds, set **Build command** to `npm run build:cloudflare` and **Deploy command** to `npx wrangler deploy`. The build creates the ignored `cloudflare-site/` directory before Wrangler deploys it. It seeds a temporary database and upload directory from committed source data; it does not load `.env` or use local database/uploads.
+For Cloudflare Workers Builds, set **Build command** to `npm run build:cloudflare` and **Deploy command** to `npx wrangler deploy`. The build creates the ignored `cloudflare-site/` directory before Wrangler deploys it. It loads build-time values from `.env` locally and Cloudflare Build variables in CI, but does not use local database/uploads.
+
+### Geoapify location search
+
+The admin address autocomplete and pin verification use `GEOAPIFY_PUBLIC_API_KEY`. It is a browser-visible key, not a secret: create a dedicated Geoapify key and restrict its allowed HTTP referrers to `https://islandshoreline.org/*`, `https://www.islandshoreline.org/*`, and `https://ish-properties-2026.islandshorelinerealtor.workers.dev/*`. Do not reuse a server key for browser features.
+
+- Local static builds: set `GEOAPIFY_PUBLIC_API_KEY` in the ignored `.env` file. `.env.example` lists the variable name only.
+- Cloudflare Workers Builds: set `GEOAPIFY_PUBLIC_API_KEY` under the build variables/secrets for both Production and Preview builds. The static build fails with the missing variable name if it is absent.
+- Cloudflare Worker runtime: `GEOAPIFY_SERVER_API_KEY` is reserved for later server-side proxy features. When those endpoints are introduced, add this as a Cloudflare **Secret** for Production and Preview runtime environments; never place it in a build variable, `wrangler.jsonc`, or browser configuration. Phase 1 does not use this runtime secret.
+
+If you enable preview Worker hostnames, add only their exact hostname(s) to the browser key's allowed referrers; do not allow all `workers.dev` hosts.
 
 The current Worker config enables the `workers.dev` hostname and does not bind the production domain routes. Add the custom-domain routes only when you are ready to connect `islandshoreline.org`. See the setup guide for OAuth, Storage, backup, and recovery steps.
 
@@ -37,7 +47,7 @@ Canonical public routes remain `/`, `/about/`, `/contact/`, `/blog/`, `/grid-lay
 
 The Node server's admin login is `/admin/`; it uses Google OAuth 2.0 Authorization Code with PKCE and the `ADMIN_EMAILS` server allowlist. The dashboard supports listing CRUD, publishing, image management, search/filter/pagination, bulk actions, and JSON/CSV export. Configure the Node OAuth client and redirect URI as documented in [docs/SUPABASE-SETUP.md](docs/SUPABASE-SETUP.md).
 
-The separate Cloudflare static admin uses Supabase Auth, database, and Storage directly. The Node/Express API, Google OAuth session flow, SQLite sessions/content, server-side uploads, and Node-only CMS/enquiry endpoints do not run on Cloudflare Workers; deploy the Node server to a Node-capable host. The Worker implements selected public listing APIs and serves static snapshots for other content. Web3Forms needs its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`; the static build deliberately does not read `.env`.
+The separate Cloudflare static admin uses Supabase Auth, database, and Storage directly. The Node/Express API, Google OAuth session flow, SQLite sessions/content, server-side uploads, and Node-only CMS/enquiry endpoints do not run on Cloudflare Workers; deploy the Node server to a Node-capable host. The Worker implements selected public listing APIs and serves static snapshots for other content. Web3Forms needs its public access key in `data/site-config.json` under `integrations.web3formsAccessKey`; do not store server secrets in the static build.
 
 ## Lost access to the admin
 

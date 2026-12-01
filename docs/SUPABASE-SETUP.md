@@ -34,7 +34,7 @@ The brochure feature reuses the existing `public.listings`, `public.admin_emails
 After running the SQL:
 
 1. Open **Storage → Buckets** and confirm `brochures` and `brochure-covers` are private. `brochures` accepts only `application/pdf` and has a 25 MiB limit; `brochure-covers` accepts JPEG/PNG/WebP and has a 2 MiB limit. Confirm your Supabase plan's maximum file size is at least 25 MiB; bucket settings cannot exceed the plan maximum.
-2. The browser uploads PDFs directly to Supabase Storage with TUS resumable uploads (6 MiB chunks, two files at a time). It uses the administrator's session token and Storage RLS; the Edge Function does not receive PDF bytes. The local `tus-js-client` bundle is served from the Worker; if it fails to load, the dashboard falls back to a signed upload URL and XHR progress. Published brochure files and covers are served through short-lived signed URLs.
+2. Before each PDF upload, the browser checks `is_admin()` and consumes one request from `consume_brochure_upload_rate_limit()` (20 files per administrator per 15 minutes). It then uploads directly to Supabase Storage with TUS resumable uploads (6 MiB chunks, two files at a time), using the administrator's session token and Storage RLS; the Edge Function does not receive PDF bytes. The local `tus-js-client` bundle is served from the Worker; if it fails to load, the dashboard falls back to a signed upload URL and XHR progress. Published brochure files and covers are served through short-lived signed URLs.
 3. The `brochure-upload` Edge Function is authorization-only and is not required for the direct Storage upload flow. If you deploy it, run `supabase functions deploy brochure-upload --project-ref YOUR_PROJECT_REF`; `supabase/config.toml` disables gateway JWT verification so preflight reaches the handler, which answers `OPTIONS` before authentication and checks `is_admin()` for GET requests. It never accepts a PDF body or uses a service-role key.
 4. Confirm deployment with `supabase functions list --project-ref YOUR_PROJECT_REF` and inspect the `brochure-upload` logs in **Edge Functions → brochure-upload → Logs** if its authorization endpoint returns 5xx or 404. Check its CORS preflight from PowerShell:
 
@@ -54,7 +54,46 @@ The browser uses the same Supabase project and Storage buckets as Listings; broc
 
 The admin Listings screen queries Supabase PostgREST directly (`/rest/v1/listings`) through `supabase-js`; it does not call `brochure-upload`. The Brochures screen also reads `/rest/v1/brochures` and `/rest/v1/listings` directly; PDFs and cover images upload directly to Storage. If a signed-in admin query returns an empty result rather than an HTTP error, confirm `public.is_admin()` returns `true` for that session and that the corresponding admin-read RLS policies from the SQL files have been applied. The deployed database's policies and `admin_emails` rows must be checked in Supabase; the repository only records the intended schema.
 
-The browser checks the `.pdf` extension, 25 MiB limit, and `%PDF-` signature before upload, then checks the stored object's size and content type before inserting the draft row. If row insertion fails, the uploaded objects are removed. Database triggers record upload, edit, publish/unpublish, replacement, and delete events in `public.brochure_activity_log`.
+The browser checks the `.pdf` extension, 25 MiB limit, and `%PDF-` signature before upload, then checks the stored object's size and content type before inserting the draft row. If row insertion fails, it removes any partial row and uploaded objects. Cover generation with pdf.js is non-fatal: if rendering fails, the brochure is saved with no cover and the list displays its fallback icon. Database triggers record upload, edit, publish/unpublish, replacement, and delete events in `public.brochure_activity_log`.
+
+For read-only verification in **SQL Editor**, run these queries:
+
+```sql
+select id, name, public, file_size_limit, allowed_mime_types
+from storage.buckets
+where id in ('brochures', 'brochure-covers')
+order by id;
+
+select policyname, roles, cmd, qual, with_check
+from pg_policies
+where schemaname = 'storage' and tablename = 'objects'
+  and policyname like 'brochures%';
+
+select table_name, column_name, data_type, is_nullable
+from information_schema.columns
+where table_schema = 'public'
+  and table_name in ('brochures', 'brochure_activity_log', 'brochure_upload_rate_limits')
+order by table_name, ordinal_position;
+
+select tablename, policyname, roles, cmd, qual, with_check
+from pg_policies
+where schemaname = 'public'
+  and tablename in ('brochures', 'brochure_activity_log', 'brochure_upload_rate_limits')
+order by tablename, policyname;
+
+select n.nspname as schema_name, p.proname as function_name,
+       pg_get_function_identity_arguments(p.oid) as arguments,
+       p.prosecdef as security_definer
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.proname in ('is_admin', 'consume_brochure_upload_rate_limit',
+                    'log_brochure_activity', 'increment_brochure_download',
+                    'set_brochure_updated_at')
+order by p.proname;
+```
+
+Expected: both buckets are private; `brochures` is 26,214,400 bytes and allows only `application/pdf`; `brochure-covers` is 2,097,152 bytes and allows JPEG/PNG/WebP. The storage and table policy results include published-only public reads and authenticated `is_admin()` access for admin reads/writes/deletes. The brochure table includes the columns saved by the editor (`id`, `slug`, `title`, `description`, `category`, `listing_id`, `file_path`, `file_name`, `file_size`, `page_count`, `cover_path`, `is_featured`, `sort_order`, `status`, `download_count`, `created_at`, `updated_at`). The function results include `is_admin()` and `consume_brochure_upload_rate_limit()`; the latter returns `boolean` and is executable by authenticated users only.
 
 Brochure PDF and cover object names are random UUIDs. The user-supplied filename is metadata (`file_name`) and is only used for the browser download name. Public database and Storage reads return published records/files only; drafts and their covers must be managed through the authenticated admin.
 
