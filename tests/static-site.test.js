@@ -55,6 +55,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
 
   assert.match(home, /Home \| ISH Properties/);
   assert.match(home, />Listings</);
+  assert.match(home, /<a href="\/brochures\/">Brochures<\/a>/);
   assert.match(home, />Citizenship</);
   assert.doesNotMatch(home, /Download Brochure/i);
   assert.match(home, /Company Profile/);

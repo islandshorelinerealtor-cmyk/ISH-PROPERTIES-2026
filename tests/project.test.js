@@ -110,7 +110,10 @@ test('public navigation includes all published citizenship and residency program
   const nav = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
   const flatten = items => items.flatMap(item => [item, ...flatten(item.children || [])]);
   const allItems = flatten(nav.items);
-  assert.deepEqual(nav.items.map(item => item.label), ['Home', 'Listings', 'Citizenship', 'About', 'Blog', 'Contact']);
+  assert.deepEqual(nav.items.map(item => item.label), ['Home', 'Listings', 'Brochures', 'Citizenship', 'About', 'Blog', 'Contact']);
+  assert.deepEqual(nav.items.find(item => item.label === 'Brochures'), {
+    label: 'Brochures', url: '/brochures/', status: 'published'
+  });
   const listingsMenu = nav.items.find(item => item.label === 'Listings');
   assert.deepEqual(listingsMenu.children.map(item => [item.label, item.url]), [
     ['Grid layout', '/grid-layout/'],

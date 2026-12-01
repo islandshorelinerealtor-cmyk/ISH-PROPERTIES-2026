@@ -15,6 +15,11 @@
       ]
     },
     {
+      "label": "Brochures",
+      "url": "/brochures/",
+      "status": "published"
+    },
+    {
       "label": "Citizenship",
       "status": "published",
       "children": [
