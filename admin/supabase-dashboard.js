@@ -72,9 +72,15 @@
   const formatPrice = value => value == null
     ? 'Call for price'
     : new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(Number(value));
-  const showNotice = (message, type = 'success') => {
+  const showNotice = (message, type = 'success', code) => {
     notice.textContent = message;
     notice.className = `notice show ${type}`;
+    if (code) {
+      const diagnostic = document.createElement('small');
+      diagnostic.className = 'diagnostic-code';
+      diagnostic.textContent = code;
+      notice.append(diagnostic);
+    }
     notice.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
   const clearNotice = () => {
@@ -134,20 +140,29 @@
     shell.hidden = true;
   }
 
-  function reportAuthError(error) {
+  const authMessages = {
+    'E-CLIENT-LOAD': 'The sign-in service failed to load. Reload the page and try again.',
+    'E-CONFIG': 'The sign-in service is not configured. Please try again later.',
+    'E-EXCHANGE': 'Google sign-in could not be completed. Please sign in again.',
+    'E-NETWORK': 'The property service is temporarily unavailable. Please try again later.',
+    'E-NOT-AUTHORIZED': 'This Google account is not authorized.',
+    'E-OAUTH': 'Google sign-in could not be completed. Please try again.',
+    'E-PERMISSION': 'The property service denied this request. Please contact the site administrator.',
+    'E-PROVIDER': 'Google sign-in is unavailable. Please try again later.',
+    'E-REDIRECT': 'Google sign-in is temporarily unavailable. Please try again later.',
+    'E-SERVICE': 'The property service could not complete the request. Please try again.',
+    'E-SETUP-FUNCTION': 'Admin sign-in is not set up correctly. Please contact the site administrator.',
+    'E-SETUP-TABLE': 'The property service is not set up correctly. Please contact the site administrator.'
+  };
+  function reportAuthError(error, context) {
     const supabase = window.ISHSupabase;
     const code = supabase && typeof supabase.authErrorCode === 'function'
-      ? supabase.authErrorCode(error)
+      ? supabase.authErrorCode(error, context)
       : 'E-CLIENT-LOAD';
-    const reasons = {
-      'E-CLIENT-LOAD': 'The Supabase client helper script could not be loaded.',
-      'E-CONFIG': 'Supabase browser configuration or SDK is missing or invalid.',
-      'E-NETWORK': 'Supabase could not be reached or returned a server error.',
-      'E-PROVIDER': 'Supabase rejected Google sign-in; check that the Google provider is enabled.',
-      'E-REDIRECT': 'Supabase rejected the configured OAuth redirect URL.',
-      'E-NOT-AUTHORIZED': 'The signed-in Google account is not in the admin allowlist.'
-    };
-    console.error(`[ISH admin sign-in] ${code}: ${reasons[code]}`);
+    const details = supabase && typeof supabase.authErrorDetails === 'function'
+      ? supabase.authErrorDetails(error)
+      : { status: null, code: null, message: 'Supabase client helper is unavailable.' };
+    console.error(`[ISH admin sign-in] ${code}`, details);
     return code;
   }
 
@@ -214,41 +229,43 @@
     const newOAuthSession = search.has('code');
     if (search.has('error') || search.has('error_description')) {
       const cancelled = search.get('error') === 'access_denied';
-      const code = cancelled ? null : reportAuthError({ message: search.get('error_description') || search.get('error') });
+      const code = cancelled ? null : reportAuthError(
+        { message: search.get('error_description') || search.get('error') },
+        { phase: 'oauth-url' }
+      );
       history.replaceState({}, '', location.pathname);
       showAuthState(
         cancelled ? 'Sign-in cancelled' : 'Sign-in failed',
-        cancelled ? 'Google sign-in was cancelled. You can try again.' : {
-          'E-PROVIDER': 'Google sign-in is unavailable. Please try again later.',
-          'E-REDIRECT': 'Google sign-in is temporarily unavailable. Please try again later.',
-          'E-NETWORK': 'The sign-in service is temporarily unavailable. Please try again later.',
-          'E-CONFIG': 'The sign-in service is not configured. Please try again later.'
-        }[code] || 'Google sign-in could not be completed. Please try again.',
+        cancelled ? 'Google sign-in was cancelled. You can try again.' : authMessages[code] || authMessages['E-OAUTH'],
         true,
         code
       );
       return;
     }
+    let requestContext = { target: 'session' };
     try {
       const supabase = clientFor();
       if (search.has('code')) {
+        requestContext = { phase: 'exchange' };
         const { error } = await supabase.auth.exchangeCodeForSession(search.get('code'));
         if (error) throw error;
         history.replaceState({}, '', location.pathname);
         localStorage.removeItem(LAST_ACTIVITY_KEY);
       }
+      requestContext = { target: 'session' };
       const { data, error } = await supabase.auth.getSession();
       if (error) throw error;
       if (!data.session) {
         showAuthState('Session expired', 'Sign in with your authorized Google account to continue.', true);
         return;
       }
+      requestContext = { target: 'rpc' };
       const { data: authorized, error: authorizationError } = await supabase.rpc('is_admin');
       if (authorizationError) {
-        const code = reportAuthError({ code: 'E-NETWORK' });
+        const code = reportAuthError(authorizationError, requestContext);
         showAuthState(
-          'Access could not be verified',
-          'The property service is temporarily unavailable. Please try again later.',
+          code === 'E-SETUP-FUNCTION' ? 'Admin sign-in is not set up' : 'Access could not be verified',
+          authMessages[code] || authMessages['E-SERVICE'],
           true,
           code
         );
@@ -285,15 +302,11 @@
       enableIdleLogout();
       navigateTo('dashboard');
     } catch (error) {
-      const code = reportAuthError(error);
+      const code = reportAuthError(error, requestContext);
       const configured = code === 'E-CONFIG' || code === 'E-CLIENT-LOAD';
       showAuthState(
-        configured ? 'Sign-in unavailable' : 'Service unreachable',
-        code === 'E-CLIENT-LOAD'
-          ? 'The sign-in service failed to load. Reload the page and try again.'
-          : configured
-            ? 'The sign-in service is not configured. Please try again later.'
-            : 'The property service could not be reached. Check your connection and try again.',
+        code === 'E-SETUP-FUNCTION' ? 'Admin sign-in is not set up' : configured ? 'Sign-in unavailable' : 'Service unreachable',
+        authMessages[code] || authMessages['E-SERVICE'],
         true,
         code
       );
@@ -319,8 +332,11 @@
       $('#stat-all').textContent = String(all);
       $('#stat-published').textContent = String(published);
       $('#stat-draft').textContent = String(drafts);
-    } catch {
-      if (isCurrentView(token)) showNotice('Dashboard totals could not be loaded. Please try again.', 'error');
+    } catch (error) {
+      if (isCurrentView(token)) {
+        const code = reportAuthError(error, { target: 'table' });
+        showNotice(authMessages[code] || authMessages['E-SERVICE'], 'error', code);
+      }
     }
   }
 
@@ -376,8 +392,8 @@
       renderListingRows(data || [], count || 0, tbody, token);
     } catch (error) {
       if (!isCurrentView(token) || activeView !== 'listings' || tbody !== $('#listing-table-body') || !tbody.isConnected) return;
-      console.error('[ISH admin listings] Unable to load listings.', error);
-      showNotice('Listings could not be loaded. Please try again.', 'error');
+      const code = reportAuthError(error, { target: 'table' });
+      showNotice(authMessages[code] || authMessages['E-SERVICE'], 'error', code);
       tbody.innerHTML = '<tr><td colspan="7" class="empty">Listings are temporarily unavailable.</td></tr>';
     }
   }

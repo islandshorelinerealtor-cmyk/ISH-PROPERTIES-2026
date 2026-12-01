@@ -92,14 +92,25 @@ test('property metadata safely escapes listing content and emits canonical share
 test('is_admin policy requires Google, verified email, allowlisting, and an active session', () => {
   const sql = fs.readFileSync(path.join(root, 'supabase', 'listings-schema.sql'), 'utf8');
   const adminFunction = sql.match(/create or replace function public\.is_admin\(\)[\s\S]*?\$\$;/i)?.[0] || '';
+  const repairSql = fs.readFileSync(path.join(root, 'supabase', 'admin-auth-repair.sql'), 'utf8');
 
   assert.match(adminFunction, /app_metadata'\s*->>\s*'provider',\s*''\)\s*=\s*'google'/i);
   assert.match(adminFunction, /email_confirmed_at is not null/i);
   assert.match(adminFunction, /auth\.sessions/i);
   assert.match(adminFunction, /public\.admin_emails/i);
+  assert.match(adminFunction, /security definer/i);
+  assert.match(adminFunction, /set search_path = ''/i);
   assert.doesNotMatch(adminFunction, /auth\.jwt\(\)\s*->\s*'user_metadata'/i);
+  assert.match(sql, /revoke all on function public\.is_admin\(\) from public/i);
+  assert.match(sql, /grant execute on function public\.is_admin\(\) to authenticated/i);
+  assert.doesNotMatch(sql, /grant execute on function public\.is_admin\(\) to anon/i);
+  assert.match(fs.readFileSync(path.join(root, 'admin', 'supabase-dashboard.js'), 'utf8'), /supabase\.rpc\('is_admin'\)/);
   assert.match(sql, /alter table public\.listings enable row level security/i);
   assert.match(sql, /alter table public\.admin_emails enable row level security/i);
+  assert.match(repairSql, /create table if not exists public\.admin_emails/i);
+  assert.match(repairSql, /create or replace function public\.is_admin\(\)/i);
+  assert.match(repairSql, /grant execute on function public\.is_admin\(\) to authenticated/i);
+  assert.doesNotMatch(repairSql, /grant execute on function public\.is_admin\(\) to anon/i);
   assert.match(sql, /file_size_limit[\s\S]*5242880/i);
   assert.match(sql, /array\['image\/jpeg', 'image\/png', 'image\/webp'\]/i);
 });

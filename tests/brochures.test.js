@@ -114,7 +114,7 @@ test('listing requests and render results are scoped to the currently mounted li
   assert.match(dashboard, /async function loadListings\(token = viewGeneration\) \{\s*const tbody = \$\('#listing-table-body'\);\s*if \(!isCurrentView\(token\) \|\| activeView !== 'listings' \|\| !tbody \|\| !tbody\.isConnected \|\| !view\.contains\(tbody\)\) return;/);
   assert.match(dashboard, /!isCurrentView\(token\) \|\| activeView !== 'listings' \|\| tbody !== \$\('#listing-table-body'\) \|\| !tbody\.isConnected/);
   assert.match(dashboard, /const searchInput = \$\('#listing-search'\);\s*if \(!isCurrentView\(token\) \|\| activeView !== 'listings' \|\| !searchInput \|\| !\$\(\'#listing-table-body\'\)\) return;/);
-  assert.match(dashboard, /console\.error\('\[ISH admin listings\] Unable to load listings\.'/);
+  assert.match(dashboard, /const code = reportAuthError\(error, \{ target: 'table' \}\);\s*showNotice\(authMessages\[code\] \|\| authMessages\['E-SERVICE'\], 'error', code\)/);
 });
 
 test('server PDF validation accepts a real PDF and rejects invalid, empty, renamed, and oversized files', async () => {

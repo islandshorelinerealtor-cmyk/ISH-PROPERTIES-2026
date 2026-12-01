@@ -87,7 +87,8 @@ as $$
 $$;
 
 revoke all on function public.is_admin() from public;
-grant execute on function public.is_admin() to anon, authenticated;
+revoke all on function public.is_admin() from anon, authenticated;
+grant execute on function public.is_admin() to authenticated;
 
 create or replace function public.get_listing_facets()
 returns jsonb

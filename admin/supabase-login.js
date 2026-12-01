@@ -8,20 +8,32 @@
     'E-NETWORK': 'The sign-in service is temporarily unavailable. Please try again later.',
     'E-PROVIDER': 'Google sign-in is unavailable. Please try again later.',
     'E-REDIRECT': 'Google sign-in is temporarily unavailable. Please try again later.',
-    'E-CLIENT-LOAD': 'The sign-in service failed to load. Reload the page and try again.'
+    'E-CLIENT-LOAD': 'The sign-in service failed to load. Reload the page and try again.',
+    'E-EXCHANGE': 'Google sign-in could not be completed. Please sign in again.',
+    'E-SETUP-FUNCTION': 'Admin sign-in is not set up correctly. Please contact the site administrator.',
+    'E-SETUP-TABLE': 'The property service is not set up correctly. Please contact the site administrator.',
+    'E-PERMISSION': 'The property service denied this request. Please contact the site administrator.',
+    'E-OAUTH': 'Google sign-in could not be completed. Please try again.',
+    'E-SERVICE': 'The property service could not complete the request. Please try again.'
   };
-  const reasons = {
-    'E-CONFIG': 'Supabase browser configuration or SDK is missing or invalid.',
-    'E-NETWORK': 'Supabase could not be reached or returned a server error.',
-    'E-PROVIDER': 'Supabase rejected Google sign-in; check that the Google provider is enabled.',
-    'E-REDIRECT': 'Supabase rejected the configured OAuth redirect URL.',
-    'E-CLIENT-LOAD': 'The Supabase client helper is unavailable.'
-  };
-  const errorCode = error => {
+  const errorCode = (error, context) => {
     const client = window.ISHSupabase;
     return client && typeof client.authErrorCode === 'function'
-      ? client.authErrorCode(error)
+      ? client.authErrorCode(error, context)
       : 'E-CLIENT-LOAD';
+  };
+  const reportError = (error, context) => {
+    const client = window.ISHSupabase;
+    const code = errorCode(error, context);
+    const details = client && typeof client.authErrorDetails === 'function'
+      ? client.authErrorDetails(error)
+      : { status: null, code: null, message: 'Supabase client helper is unavailable.' };
+    console.error(`[ISH admin sign-in] ${code}`, details);
+    return code;
+  };
+  const showError = (error, context) => {
+    const code = reportError(error, context);
+    showNotice(messages[code] || messages['E-SERVICE'], 'error', code);
   };
   const showNotice = (message, type = 'error', code) => {
     notice.textContent = message;
@@ -40,9 +52,7 @@
     }
     window.ISHSupabase.getClient();
   } catch (error) {
-    const code = errorCode(error);
-    console.error(`[ISH admin sign-in] ${code}: ${reasons[code]}`);
-    showNotice(messages[code], 'error', code);
+    showError(error);
   }
 
   button.addEventListener('click', async () => {
@@ -55,9 +65,7 @@
       });
       if (error) throw error;
     } catch (error) {
-      const code = errorCode(error);
-      console.error(`[ISH admin sign-in] ${code}: ${reasons[code]}`);
-      showNotice(messages[code], 'error', code);
+      showError(error, { phase: 'oauth-init' });
       button.disabled = false;
     }
   });
