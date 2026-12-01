@@ -447,6 +447,17 @@ function validateGeoapifyKey(value) {
   return value.trim();
 }
 
+function validateBuildEnvironment(environment = process.env) {
+  const requiredNames = ['GEOAPIFY_API_KEY'];
+  const missingNames = requiredNames.filter(name =>
+    typeof environment[name] !== 'string' || !environment[name].trim()
+  );
+  if (missingNames.length) {
+    throw new Error(`Missing required build environment variables: ${missingNames.join(', ')}`);
+  }
+  return { geoapifyKey: validateGeoapifyKey(environment.GEOAPIFY_API_KEY) };
+}
+
 function readSupabaseConfig() {
   const contents = fs.readFileSync(supabaseConfigPath, 'utf8');
   const readString = name => {
@@ -669,8 +680,8 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
 }
 
 async function buildStaticSite(configOverride) {
+  const { geoapifyKey } = validateBuildEnvironment();
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
-  const geoapifyKey = validateGeoapifyKey(process.env.GEOAPIFY_API_KEY);
   fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   fs.mkdirSync(outputDirectory, { recursive: true });
 
@@ -882,4 +893,11 @@ if (require.main === module) {
     });
 }
 
-module.exports = { auditPublishedSite, buildStaticSite, pageFiles, validateGeoapifyKey, validateSupabaseConfig };
+module.exports = {
+  auditPublishedSite,
+  buildStaticSite,
+  pageFiles,
+  validateBuildEnvironment,
+  validateGeoapifyKey,
+  validateSupabaseConfig
+};

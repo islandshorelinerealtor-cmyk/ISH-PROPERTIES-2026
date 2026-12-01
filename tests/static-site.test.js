@@ -3,7 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { auditPublishedSite, buildStaticSite, validateSupabaseConfig } = require('../scripts/build-static-site');
+const {
+  auditPublishedSite,
+  buildStaticSite,
+  validateBuildEnvironment,
+  validateSupabaseConfig
+} = require('../scripts/build-static-site');
 
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'cloudflare-site');
@@ -176,7 +181,10 @@ test('Cloudflare build rejects missing and placeholder Supabase configuration', 
     }),
     /never a secret, service_role, or private key/
   );
-  assert.throws(() => require('../scripts/build-static-site').validateGeoapifyKey(''), /GEOAPIFY_API_KEY is required/);
+  assert.throws(
+    () => validateBuildEnvironment({}),
+    /Missing required build environment variables: GEOAPIFY_API_KEY/
+  );
   const serviceRoleJwt = [
     Buffer.from('{"alg":"none"}').toString('base64url'),
     Buffer.from('{"role":"service_role"}').toString('base64url'),
@@ -200,7 +208,7 @@ test('admin build rejects a missing Geoapify key before starting the export', as
         url: 'https://test-project.supabase.co',
         anonKey: 'sb_publishable_TEST_BUILD_VALUE'
       }),
-      /GEOAPIFY_API_KEY is required/
+      /Missing required build environment variables: GEOAPIFY_API_KEY/
     );
   } finally {
     if (previousGeoapifyKey === undefined) delete process.env.GEOAPIFY_API_KEY;
@@ -276,6 +284,9 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.equal(wrangler.assets.not_found_handling, '404-page');
   assert.match(config, /publish = "netlify-site"/);
   assert.equal(vercel.outputDirectory, 'cloudflare-site');
+  assert.equal(wrangler.keep_vars, true);
+  assert.equal(wrangler.vars, undefined);
+  assert.equal(wrangler.env, undefined);
   assert.match(config, /\[context\.deploy-preview\.headers\.values\][\s\S]*?X-Robots-Tag = "noindex, nofollow"/);
   assert.match(config, /\[context\.branch-deploy\.headers\.values\][\s\S]*?X-Robots-Tag = "noindex, nofollow"/);
   assert.match(headers, /X-Content-Type-Options: nosniff/);

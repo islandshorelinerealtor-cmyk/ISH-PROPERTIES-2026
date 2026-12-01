@@ -141,3 +141,23 @@ test('static HTML share URLs are rewritten to the staging request origin', async
   assert.match(html, /og:url" content="https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev\/"/);
   assert.equal(iconResponse.status, 200);
 });
+
+test('Worker site origin honors SITE_URL and uses the request origin for Workers previews', async () => {
+  const { __test__ } = await import('../worker/index.mjs');
+  assert.equal(
+    __test__.getSiteOrigin(new Request('https://islandshoreline.org/'), {}),
+    'https://islandshoreline.org'
+  );
+  assert.equal(
+    __test__.getSiteOrigin(new Request('https://staging.example.test/'), {
+      SITE_URL: 'https://staging.example.test'
+    }),
+    'https://staging.example.test'
+  );
+  assert.equal(
+    __test__.getSiteOrigin(new Request('https://preview-123.ish-properties.workers.dev/'), {
+      SITE_URL: 'https://islandshoreline.org'
+    }),
+    'https://preview-123.ish-properties.workers.dev'
+  );
+});

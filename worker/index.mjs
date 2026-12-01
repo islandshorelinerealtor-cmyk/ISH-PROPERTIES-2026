@@ -1,4 +1,5 @@
 const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
+const PRODUCTION_SITE_URL = 'https://islandshoreline.org';
 const LISTING_COLUMNS = [
   'id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths',
   'half_baths', 'area_sqft', 'area', 'lot_size', 'floors', 'type', 'category', 'labels',
@@ -265,7 +266,7 @@ async function serveProperty(request, env, slug) {
 
 async function servePropertySitemap(request, env) {
   const fallback = () => env.ASSETS.fetch(new Request(new URL('/sitemap-properties.xml', request.url)));
-  const siteUrl = new URL(request.url).origin;
+  const siteUrl = getSiteOrigin(request, env);
   const config = await getSupabaseConfig(request, env);
   if (!config) return fallback();
   try {
@@ -283,12 +284,28 @@ async function servePropertySitemap(request, env) {
   }
 }
 
-async function rewriteRequestOrigin(response, request, pathname) {
+function getSiteOrigin(request, env) {
+  const requestUrl = new URL(request.url);
+  if (requestUrl.hostname.endsWith('.workers.dev')) return requestUrl.origin;
+  const configuredUrl = new URL(env.SITE_URL || PRODUCTION_SITE_URL);
+  if (!['http:', 'https:'].includes(configuredUrl.protocol)) {
+    throw new Error('SITE_URL must use HTTP or HTTPS.');
+  }
+  return configuredUrl.origin;
+}
+
+async function rewriteRequestOrigin(response, request, pathname, env) {
   const contentType = response.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && pathname !== '/robots.txt') return response;
-  const origin = new URL(request.url).origin;
+  const origin = getSiteOrigin(request, env);
   let body = await response.text();
-  for (const source of ['https://islandshoreline.org', 'https://www.islandshoreline.org']) {
+  const sourceOrigins = new Set([
+    PRODUCTION_SITE_URL,
+    'https://www.islandshoreline.org',
+    env.SITE_URL ? new URL(env.SITE_URL).origin : ''
+  ]);
+  for (const source of sourceOrigins) {
+    if (!source) continue;
     body = body.replaceAll(source, origin);
   }
   const headers = new Headers(response.headers);
@@ -313,17 +330,17 @@ async function serveStatic(request, env, pathname) {
     const target = manifest.routes?.[pathname];
     if (target) {
       const asset = await env.ASSETS.fetch(new Request(new URL(target, request.url)));
-      if (asset.ok) return rewriteRequestOrigin(asset, request, pathname);
+      if (asset.ok) return rewriteRequestOrigin(asset, request, pathname, env);
     }
   }
   const direct = await env.ASSETS.fetch(request);
-  if (direct.status !== 404) return rewriteRequestOrigin(direct, request, pathname);
+  if (direct.status !== 404) return rewriteRequestOrigin(direct, request, pathname, env);
   const notFound = await env.ASSETS.fetch(new Request(new URL('/404.html', request.url)));
   const response = new Response(notFound.body, {
     status: 404,
     headers: { 'Content-Type': 'text/html; charset=utf-8' }
   });
-  return rewriteRequestOrigin(response, request, pathname);
+  return rewriteRequestOrigin(response, request, pathname, env);
 }
 
 export async function handleRequest(request, env) {
@@ -347,4 +364,4 @@ export async function handleRequest(request, env) {
 
 export default { fetch: handleRequest };
 
-export const __test__ = { escapeHtml, mapListing, propertyMetadata };
+export const __test__ = { escapeHtml, getSiteOrigin, mapListing, propertyMetadata };
