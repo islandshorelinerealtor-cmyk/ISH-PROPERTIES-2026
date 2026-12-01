@@ -17,15 +17,19 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const previousWeb3Key = process.env.WEB3FORMS_ACCESS_KEY;
   const previousServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const previousGeoapifyKey = process.env.GEOAPIFY_API_KEY;
+  const originalLog = console.log;
+  const buildLogs = [];
   process.env.WEB3FORMS_ACCESS_KEY = secretSentinel;
   process.env.SUPABASE_SERVICE_ROLE_KEY = secretSentinel;
   process.env.GEOAPIFY_API_KEY = geoapifyTestKey;
+  console.log = (...values) => buildLogs.push(values.join(' '));
   try {
     await buildStaticSite({
       url: 'https://test-project.supabase.co',
       anonKey: 'sb_publishable_TEST_BUILD_VALUE'
     });
   } finally {
+    console.log = originalLog;
     if (previousWeb3Key === undefined) delete process.env.WEB3FORMS_ACCESS_KEY;
     else process.env.WEB3FORMS_ACCESS_KEY = previousWeb3Key;
     if (previousServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -33,6 +37,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
     if (previousGeoapifyKey === undefined) delete process.env.GEOAPIFY_API_KEY;
     else process.env.GEOAPIFY_API_KEY = previousGeoapifyKey;
   }
+  assert.match(buildLogs.join('\n'), /GEOAPIFY_API_KEY present: true, length: \d+/);
+  assert.doesNotMatch(buildLogs.join('\n'), new RegExp(geoapifyTestKey));
 
   const home = fs.readFileSync(path.join(output, 'index.html'), 'utf8');
   const about = fs.readFileSync(path.join(output, 'page-about.html'), 'utf8');
