@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  assertNoTestProject,
   auditPublishedSite,
   buildStaticSite,
   validateGeoapifyPublicKey,
@@ -11,10 +12,26 @@ const {
 } = require('../scripts/build-static-site');
 
 const root = path.resolve(__dirname, '..');
-const output = path.join(root, 'cloudflare-site');
+const output = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-build-output-'));
+test.after(() => fs.rmSync(output, { recursive: true, force: true }));
 const buildCommit = process.env.WORKERS_CI_COMMIT_SHA ||
   process.env.CLOUDFLARE_BUILD_GIT_COMMIT_SHA || 'a'.repeat(40);
 process.env.WORKERS_CI_COMMIT_SHA = buildCommit;
+
+test('static builds reject test-project references in deployed file paths or contents', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-project-guard-'));
+  try {
+    fs.writeFileSync(path.join(fixture, 'asset.js'), 'fixture-project');
+    assert.doesNotThrow(() => assertNoTestProject(fixture));
+    fs.writeFileSync(path.join(fixture, 'asset.js'), 'test-project');
+    assert.throws(() => assertNoTestProject(fixture), /asset\.js/);
+    fs.unlinkSync(path.join(fixture, 'asset.js'));
+    fs.writeFileSync(path.join(fixture, 'test-project.js'), 'fixture');
+    assert.throws(() => assertNoTestProject(fixture), /test-project\.js/);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
 
 test('Cloudflare export renders the current pages and static deployment data', async () => {
   const secretSentinel = 'STATIC_BUILD_SECRET_SENTINEL';
@@ -28,10 +45,11 @@ test('Cloudflare export renders the current pages and static deployment data', a
   process.env.GEOAPIFY_PUBLIC_API_KEY = 'public-key-test-fixture';
   console.log = (...values) => buildLogs.push(values.join(' '));
   try {
-    await buildStaticSite({
-      url: 'https://test-project.supabase.co',
+    const destination = await buildStaticSite({
+      url: 'https://fixture-project.supabase.co',
       anonKey: 'sb_publishable_TEST_BUILD_VALUE'
-    });
+    }, output);
+    assert.equal(destination, output);
   } finally {
     console.log = originalLog;
     if (previousWeb3Key === undefined) delete process.env.WEB3FORMS_ACCESS_KEY;
@@ -80,7 +98,27 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(api['/api/public/settings'].logo, '/assets/images/logo.png');
   assert.equal(api['/api/public/settings'].favicon, '/assets/images/favicon.png');
   assert.match(home, /supabase-js@2\.119\.2/);
-  assert.match(config, /https:\/\/test-project\.supabase\.co/);
+  assert.match(config, /https:\/\/fixture-project\.supabase\.co/);
+  const deployedFiles = [];
+  const collectDeployedFiles = directory => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const currentPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) collectDeployedFiles(currentPath);
+      else if (entry.isFile()) deployedFiles.push(currentPath);
+    }
+  };
+  collectDeployedFiles(output);
+  for (const deployedFile of deployedFiles) {
+    assert.doesNotMatch(
+      fs.readFileSync(deployedFile).toString('utf8'),
+      /test-project/i,
+      path.relative(output, deployedFile)
+    );
+  }
+  const forbiddenFixture = path.join(output, 'forbidden-fixture.js');
+  fs.writeFileSync(forbiddenFixture, 'test-project');
+  assert.throws(() => assertNoTestProject(output), /forbidden-fixture\.js/);
+  fs.unlinkSync(forbiddenFixture);
   assert.match(config, /window\.ISH_GEOAPIFY_CONFIG = \{"apiKey":"public-key-test-fixture"\}/);
   assert.equal(/sb_publishable_[A-Za-z0-9_-]+/.test(config), true);
   assert.equal(/YOUR_PROJECT_REF|YOUR_SUPABASE_ANON_KEY|sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config), false);
@@ -89,6 +127,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'login.html')), true);
   const adminLogin = fs.readFileSync(path.join(output, 'admin-api', 'login.html'), 'utf8');
   const adminDashboard = fs.readFileSync(path.join(output, 'admin-api', 'dashboard.html'), 'utf8');
+  assert.match(adminLogin, /src="\/assets\/js\/supabase-client\.js\?v=[a-f0-9]{12}"/);
+  assert.match(adminDashboard, /src="\/assets\/js\/supabase-client\.js\?v=[a-f0-9]{12}"/);
   const builtHtmlFiles = [];
   const collectHtmlFiles = directory => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -125,8 +165,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   }
   const adminGeocoder = fs.readFileSync(path.join(output, 'admin-api', 'location-geocoder.js'), 'utf8');
   const publicListingsEngine = fs.readFileSync(path.join(output, 'assets', 'js', 'listings-engine.js'), 'utf8');
-  assert.match(adminLogin, /src="\/assets\/js\/supabase-client\.js"/);
-  assert.match(adminDashboard, /src="\/assets\/js\/supabase-client\.js"/);
+  assert.match(adminLogin, /src="\/assets\/js\/supabase-client\.js(?:\?v=[a-f0-9]{12})?"/);
+  assert.match(adminDashboard, /src="\/assets\/js\/supabase-client\.js(?:\?v=[a-f0-9]{12})?"/);
   assert.doesNotMatch(adminLogin, /src="\/js\/supabase-client\.js"/);
   assert.doesNotMatch(adminDashboard, /src="\/js\/supabase-client\.js"/);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'supabase-dashboard.js')), true);
@@ -137,7 +177,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'brochure-limits.mjs')), true);
   const dashboardScripts = [...adminDashboard.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)]
     .map(match => match[1]);
-  const scriptPosition = source => dashboardScripts.indexOf(source);
+  const scriptPosition = source => dashboardScripts.findIndex(script =>
+    script === source || script.startsWith(`${source}?`));
   assert.ok(scriptPosition('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js') <
     scriptPosition('/config.js'));
   assert.ok(scriptPosition('/config.js') < scriptPosition('/assets/js/supabase-client.js'));
@@ -148,7 +189,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.ok(scriptPosition('/admin-api/brochures-admin.js') <
     scriptPosition('/admin-api/admin-ui.js'));
   for (const script of dashboardScripts.filter(source => source.startsWith('/'))) {
-    assert.equal(fs.existsSync(path.join(output, script.slice(1))), true, script);
+    const outputPath = new URL(script, 'https://static-output.invalid').pathname.slice(1);
+    assert.equal(fs.existsSync(path.join(output, outputPath)), true, script);
   }
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'geocoder-config.js')), false);
   assert.equal(api['/api/public/brochures'], undefined);
@@ -219,7 +261,7 @@ test('Cloudflare build requires the public Geoapify build variable without expos
   try {
     await assert.rejects(
       buildStaticSite({
-        url: 'https://test-project.supabase.co',
+        url: 'https://fixture-project.supabase.co',
         anonKey: 'sb_publishable_TEST_BUILD_VALUE'
       }),
       /Missing or invalid build variable: GEOAPIFY_PUBLIC_API_KEY/
@@ -297,13 +339,16 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.equal(packageConfig.scripts['build:icons'], 'node scripts/generate-brand-assets.js');
   assert.equal(packageConfig.scripts['build:cloudflare'], 'npm run build:icons && node scripts/build-static-site.js cloudflare-site');
   assert.equal(packageConfig.scripts['build:netlify'], 'npm run build:icons && node scripts/build-static-site.js netlify-site');
+  assert.equal(packageConfig.scripts['deploy:cloudflare'], 'npm run build:cloudflare && wrangler deploy --config wrangler.jsonc');
   assert.equal(wrangler.assets.directory, './cloudflare-site');
   assert.equal(wrangler.assets.html_handling, 'auto-trailing-slash');
   assert.equal(wrangler.assets.not_found_handling, '404-page');
   assert.match(config, /publish = "netlify-site"/);
   assert.equal(vercel.outputDirectory, 'cloudflare-site');
   assert.equal(wrangler.keep_vars, true);
-  assert.equal(wrangler.vars, undefined);
+  assert.deepEqual(Object.keys(wrangler.vars || {}).sort(), [
+    'SITE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_URL', 'WEB3FORMS_ACCESS_KEY'
+  ]);
   assert.equal(wrangler.env, undefined);
   assert.match(config, /\[context\.deploy-preview\.headers\.values\][\s\S]*?X-Robots-Tag = "noindex, nofollow"/);
   assert.match(config, /\[context\.branch-deploy\.headers\.values\][\s\S]*?X-Robots-Tag = "noindex, nofollow"/);

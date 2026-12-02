@@ -71,6 +71,12 @@
   }
 
   function renderCard(row, fileUrl, coverUrl) {
+    const coverWidth = Number(row.cover_width);
+    const coverHeight = Number(row.cover_height);
+    const coverAspect = Number.isFinite(coverWidth) && coverWidth > 0 &&
+      Number.isFinite(coverHeight) && coverHeight > 0
+      ? `${coverWidth} / ${coverHeight}`
+      : '3 / 4';
     const cover = row.cover_path
       ? `<img data-brochure-cover src="${escapeHtml(coverUrl)}" alt="" loading="lazy">`
       : pdfIcon;
@@ -79,7 +85,7 @@
     const description = String(row.description || '').trim();
     const meta = `PDF${row.file_size ? ` · ${sizeLabel(row.file_size)}` : ''}${row.page_count ? ` · ${escapeHtml(row.page_count)} pages` : ''}`;
     return `<article class="ish-brochure-card${row.is_featured ? ' ish-brochure-card-featured' : ''}">
-      <div class="ish-brochure-cover">${cover}</div>
+      <div class="ish-brochure-cover" style="aspect-ratio:${coverAspect}">${cover}</div>
       <div class="ish-brochure-body">
         <span class="ish-brochure-category">${escapeHtml(row.category || 'Brochure')}</span>
         <h2 class="ish-brochure-title">${escapeHtml(row.title)}</h2>
@@ -129,7 +135,7 @@
       }
       results.querySelectorAll('[data-brochure-cover]').forEach(image => {
         image.addEventListener('error', () => {
-          image.parentElement.innerHTML = pdfIcon;
+          image.remove();
         }, { once: true });
       });
       results.setAttribute('aria-busy', 'false');

@@ -9,7 +9,7 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const root = path.resolve(__dirname, '..');
 const sourceDirectory = path.join(root, 'public');
 const cliOutputDirectory = require.main === module ? process.argv[2] : null;
-const outputDirectory = path.resolve(root, cliOutputDirectory || 'cloudflare-site');
+let outputDirectory = path.resolve(root, cliOutputDirectory || 'cloudflare-site');
 if (!['cloudflare-site', 'netlify-site'].includes(path.relative(root, outputDirectory))) {
   throw new Error('Static output must target cloudflare-site or netlify-site.');
 }
@@ -35,6 +35,10 @@ const assetDirectoryNames = new Set(assetDirectories);
 const pageFileNames = new Set(pageFiles);
 const originalSiteHosts = new Set(['islandshoreline.org', 'www.islandshoreline.org']);
 const supabaseConfigPath = path.join(sourceDirectory, 'config.js');
+const supabaseClientVersion = crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(sourceDirectory, 'js', 'supabase-client.js')))
+  .digest('hex')
+  .slice(0, 12);
 const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
 const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
 const brandAssets = JSON.parse(fs.readFileSync(path.join(root, 'data', 'brand-assets.json'), 'utf8'));
@@ -152,12 +156,18 @@ function rewriteHtml(html) {
     .replace(/images\/banner\/hero-bg\s*\(1\)\.jpg/gi, 'images/banner/hero-bg-1-1.jpg')
     .replace(/\b(href|src|poster|action|data-src|data-bg|data-background|srcset)\s*=\s*(["'])(.*?)\2/gi,
       (match, attribute, quote, value) => {
-        const rewritten = attribute.toLowerCase() === 'srcset'
+        let rewritten = attribute.toLowerCase() === 'srcset'
           ? value.split(',').map(candidate => {
             const [url, ...descriptors] = candidate.trim().split(/\s+/);
             return [rewriteHtmlReference(url), ...descriptors].join(' ');
           }).join(', ')
           : rewriteHtmlReference(value);
+        if (attribute.toLowerCase() === 'src' &&
+            /^\/assets\/js\/supabase-client\.js(?:[?#]|$)/i.test(rewritten)) {
+          const scriptUrl = new URL(rewritten, 'https://static-output.invalid');
+          scriptUrl.searchParams.set('v', supabaseClientVersion);
+          rewritten = `${scriptUrl.pathname}${scriptUrl.search}${scriptUrl.hash}`;
+        }
         return `${attribute}=${quote}${rewritten}${quote}`;
       })
     .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (_match, quote, value) =>
@@ -178,6 +188,29 @@ function rewriteCss(css, sourcePath) {
 function copyDirectory(source, destination) {
   if (!fs.existsSync(source)) return;
   fs.cpSync(source, destination, { recursive: true });
+}
+
+function assertNoTestProject(directory) {
+  const offendingFiles = [];
+  const inspectDirectory = currentDirectory => {
+    for (const entry of fs.readdirSync(currentDirectory, { withFileTypes: true })) {
+      const currentPath = path.join(currentDirectory, entry.name);
+      if (entry.name.toLowerCase().includes('test-project')) {
+        offendingFiles.push(path.relative(directory, currentPath));
+        continue;
+      }
+      if (entry.isDirectory()) {
+        inspectDirectory(currentPath);
+      } else if (entry.isFile() &&
+          fs.readFileSync(currentPath).toString('utf8').toLowerCase().includes('test-project')) {
+        offendingFiles.push(path.relative(directory, currentPath));
+      }
+    }
+  };
+  inspectDirectory(directory);
+  if (offendingFiles.length) {
+    throw new Error(`Static site contains a forbidden test project reference: ${offendingFiles.join(', ')}`);
+  }
 }
 
 function addAdminHeadMetadata(html, file) {
@@ -641,7 +674,28 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
   };
 }
 
-async function buildStaticSite(configOverride) {
+async function buildStaticSite(configOverride, outputDirectoryOverride) {
+  if (!outputDirectoryOverride) return buildStaticSiteAt(configOverride);
+
+  const resolvedOutputDirectory = path.resolve(outputDirectoryOverride);
+  const tempRoot = fs.realpathSync(os.tmpdir());
+  const realOutputDirectory = fs.realpathSync(resolvedOutputDirectory);
+  const tempRelativePath = path.relative(tempRoot, realOutputDirectory);
+  if (!tempRelativePath || tempRelativePath === '..' ||
+      tempRelativePath.startsWith(`..${path.sep}`) || path.isAbsolute(tempRelativePath)) {
+    throw new Error('Test build output must be inside the system temporary directory.');
+  }
+
+  const previousOutputDirectory = outputDirectory;
+  outputDirectory = resolvedOutputDirectory;
+  try {
+    return await buildStaticSiteAt(configOverride);
+  } finally {
+    outputDirectory = previousOutputDirectory;
+  }
+}
+
+async function buildStaticSiteAt(configOverride) {
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
   const geoapifyPublicApiKey = validateGeoapifyPublicKey();
   fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -842,6 +896,7 @@ async function buildStaticSite(configOverride) {
     ''
   ].join('\n'));
 
+  assertNoTestProject(outputDirectory);
   const errors = auditPublishedSite(outputDirectory);
   if (errors.length) throw new Error(`Static site has broken local references:\n${errors.join('\n')}`);
   return outputDirectory;
@@ -857,6 +912,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  assertNoTestProject,
   auditPublishedSite,
   buildStaticSite,
   pageFiles,

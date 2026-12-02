@@ -3,7 +3,7 @@
 
   const TABLE_COLUMNS = [
     'id', 'slug', 'title', 'description', 'category', 'listing_id',
-    'file_path', 'file_name', 'file_size', 'page_count', 'cover_path',
+    'file_path', 'file_name', 'file_size', 'page_count', 'cover_path', 'cover_width', 'cover_height',
     'is_featured', 'sort_order', 'status', 'download_count', 'created_at'
   ].join(',');
   const signedUrlCache = new Map();

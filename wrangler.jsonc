@@ -4,6 +4,7 @@
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-25",
   "workers_dev": true,
+  "keep_vars": true,
   "preview_urls": false,
   "assets": {
     "directory": "./cloudflare-site",

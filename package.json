@@ -11,7 +11,7 @@
     "build:netlify": "npm run build:icons && node scripts/build-static-site.js netlify-site",
     "build:cloudflare": "npm run build:icons && node scripts/build-static-site.js cloudflare-site",
     "dev:cloudflare": "wrangler dev --port 3000 --config wrangler.jsonc",
-    "deploy:cloudflare": "wrangler deploy --config wrangler.jsonc",
+    "deploy:cloudflare": "npm run build:cloudflare && wrangler deploy --config wrangler.jsonc",
     "admin:recover": "node scripts/create-admin-recovery.js",
     "seed": "node scripts/seed.js",
     "lint:admin": "eslint admin",

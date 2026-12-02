@@ -12,7 +12,11 @@ function redirectLoopbackToLocalhost(req, res, next) {
   }
 
   if (hostname !== '127.0.0.1') return next();
-  return res.redirect(308, `${CANONICAL_LOCAL_ORIGIN}${req.originalUrl}`);
+  const portMatch = host.match(/:(\d+)$/);
+  const redirectOrigin = portMatch
+    ? `http://localhost:${portMatch[1]}`
+    : CANONICAL_LOCAL_ORIGIN;
+  return res.redirect(308, `${redirectOrigin}${req.originalUrl}`);
 }
 
 module.exports = { CANONICAL_LOCAL_ORIGIN, redirectLoopbackToLocalhost };

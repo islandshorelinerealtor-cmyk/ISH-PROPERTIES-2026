@@ -55,6 +55,117 @@
     return 'E-SERVICE';
   }
 
+  let pendingOAuthCode = null;
+  let exchangeInProgress = null;
+  const recoveryStorageKey = 'ish-admin-pkce-recovery-attempted';
+
+  function getStorageKey(config) {
+    const projectRef = new URL(config.url).hostname.split('.')[0];
+    return `sb-${projectRef}-auth-token`;
+  }
+
+  function getAuthStorage() {
+    try {
+      const storage = window.localStorage;
+      const probeKey = `ish-admin-storage-check-${Date.now()}`;
+      storage.setItem(probeKey, '1');
+      storage.removeItem(probeKey);
+      return storage;
+    } catch {
+      const error = new Error('Browser storage is unavailable for admin sign-in.');
+      error.code = 'E-CLIENT-LOAD';
+      throw error;
+    }
+  }
+
+  function removeCallbackCode() {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('code')) return;
+    if (pendingOAuthCode === null) pendingOAuthCode = url.searchParams.get('code');
+    url.searchParams.delete('code');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  function clearProjectAuthStorage(includeSession = false) {
+    const config = window.ISH_SUPABASE_CONFIG;
+    if (!config) throw new Error('The Supabase browser configuration is missing.');
+    const storageKey = getStorageKey(config);
+    const storage = window.localStorage;
+    const keys = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key === storageKey && includeSession ||
+          key && key.startsWith(`${storageKey}-`) &&
+          (includeSession || /code-verifier/i.test(key))) {
+        keys.push(key);
+      }
+    }
+    keys.forEach(key => storage.removeItem(key));
+  }
+
+  async function beginGoogleSignIn(client, redirectTo, options = {}) {
+    if (options.clearSession) {
+      clearProjectAuthStorage(true);
+    } else {
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      clearProjectAuthStorage(!data.session);
+    }
+    return client.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo }
+    });
+  }
+
+  async function exchangeOAuthCallback(client, redirectTo) {
+    if (exchangeInProgress) return exchangeInProgress;
+    if (!pendingOAuthCode) return false;
+    const code = pendingOAuthCode;
+    pendingOAuthCode = null;
+    exchangeInProgress = (async () => {
+      try {
+        const { error } = await client.auth.exchangeCodeForSession(code);
+        if (error) throw error;
+        clearProjectAuthStorage();
+        const url = new URL(window.location.href);
+        url.searchParams.delete('code');
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        window.sessionStorage.removeItem(recoveryStorageKey);
+        return 'exchanged';
+      } catch (error) {
+        if (!isVerifierNotFound(error)) throw error;
+        const alreadyRetried = window.sessionStorage.getItem(recoveryStorageKey) === '1';
+        clearProjectAuthStorage(true);
+        if (alreadyRetried) {
+          window.sessionStorage.removeItem(recoveryStorageKey);
+          return 'retry';
+        }
+        window.sessionStorage.setItem(recoveryStorageKey, '1');
+        try {
+          const { error: restartError } = await beginGoogleSignIn(client, redirectTo, { clearSession: true });
+          if (restartError) throw restartError;
+          return 'restarted';
+        } catch (restartError) {
+          window.sessionStorage.removeItem(recoveryStorageKey);
+          throw restartError;
+        }
+      }
+    })();
+    try {
+      return await exchangeInProgress;
+    } finally {
+      exchangeInProgress = null;
+    }
+  }
+
+  function isVerifierNotFound(error) {
+    return /pkce code verifier not found/i.test(String(error && error.message || ''));
+  }
+
+  function hasPendingOAuthCode() {
+    return pendingOAuthCode !== null;
+  }
+
   function getClient() {
     const config = window.ISH_SUPABASE_CONFIG;
     if (!window.supabase?.createClient) {
@@ -68,13 +179,35 @@
       error.code = 'E-CONFIG';
       throw error;
     }
+    const isDashboard = /\/(?:admin-api|admin)\/dashboard\.html$/i.test(window.location.pathname);
     if (!window.ishSupabaseClient) {
+      const storageKey = getStorageKey(config);
+      const storage = getAuthStorage();
+      if (isDashboard && pendingOAuthCode === null) removeCallbackCode();
       window.ishSupabaseClient = window.supabase.createClient(config.url, config.anonKey, {
-        auth: { flowType: 'pkce' }
+        auth: {
+          flowType: 'pkce',
+          detectSessionInUrl: true,
+          persistSession: true,
+          storageKey,
+          storage
+        }
       });
+    } else if (isDashboard && pendingOAuthCode === null) {
+      removeCallbackCode();
     }
     return window.ishSupabaseClient;
   }
 
-  window.ISHSupabase = { getClient, authErrorCode, authErrorDetails };
+  window.ISHSupabase = {
+    beginGoogleSignIn,
+    clearProjectAuthStorage,
+    exchangeOAuthCallback,
+    getClient,
+    hasPendingOAuthCode,
+    isVerifierNotFound,
+    recoveryStorageKey,
+    authErrorCode,
+    authErrorDetails
+  };
 }());

@@ -46,6 +46,8 @@
     }
   };
 
+  if (!button) return;
+  if (!button.dataset) button.dataset = {};
   try {
     if (!window.ISHSupabase || typeof window.ISHSupabase.getClient !== 'function') {
       throw new Error('The Supabase client helper is unavailable.');
@@ -55,17 +57,23 @@
     showError(error);
   }
 
+  let signInStarted = false;
+  if (button.dataset.ishSignInHandlerAttached === 'true') return;
+  button.dataset.ishSignInHandlerAttached = 'true';
   button.addEventListener('click', async () => {
+    if (signInStarted) return;
+    signInStarted = true;
     button.disabled = true;
     try {
       const redirectTo = new URL('/admin-api/dashboard.html', window.location.origin).href;
-      const { error } = await window.ISHSupabase.getClient().auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo }
-      });
+      const { error } = await window.ISHSupabase.beginGoogleSignIn(
+        window.ISHSupabase.getClient(),
+        redirectTo
+      );
       if (error) throw error;
     } catch (error) {
       showError(error, { phase: 'oauth-init' });
+      signInStarted = false;
       button.disabled = false;
     }
   });
