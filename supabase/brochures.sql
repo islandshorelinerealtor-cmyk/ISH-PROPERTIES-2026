@@ -12,6 +12,8 @@ create table if not exists public.brochures (
   file_size bigint,
   page_count integer,
   cover_path text null,
+  cover_width integer null,
+  cover_height integer null,
   is_featured boolean not null default false,
   sort_order integer not null default 0,
   status text not null default 'draft' check (status in ('draft', 'published')),
@@ -19,6 +21,10 @@ create table if not exists public.brochures (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.brochures
+  add column if not exists cover_width integer,
+  add column if not exists cover_height integer;
 
 create index if not exists brochures_status_idx on public.brochures (status);
 create index if not exists brochures_category_idx on public.brochures (category);

@@ -34,7 +34,7 @@ The brochure feature reuses the existing `public.listings`, `public.admin_emails
 After running the SQL:
 
 1. Open **Storage → Buckets** and confirm `brochures` and `brochure-covers` are private. `brochures` accepts only `application/pdf` and has a 25 MiB limit; `brochure-covers` accepts JPEG/PNG/WebP and has a 2 MiB limit. Confirm your Supabase plan's maximum file size is at least 25 MiB; bucket settings cannot exceed the plan maximum.
-2. Before each PDF upload, the browser checks `is_admin()` and consumes one request from `consume_brochure_upload_rate_limit()` (20 files per administrator per 15 minutes). It then uploads directly to Supabase Storage with TUS resumable uploads (6 MiB chunks, two files at a time), using the administrator's session token and Storage RLS; the Edge Function does not receive PDF bytes. The local `tus-js-client` bundle is served from the Worker; if it fails to load, the dashboard falls back to a signed upload URL and XHR progress. Published brochure files and covers are served through short-lived signed URLs.
+2. Before each PDF upload, the browser checks `is_admin()` and consumes one request from `consume_brochure_upload_rate_limit()` (20 files per administrator per 15 minutes). It validates the `.pdf` extension, `application/pdf` MIME type, `%PDF-` signature, and 25 MiB maximum before sending bytes. It then uploads directly to Supabase Storage with TUS resumable uploads (6 MiB chunks, two files at a time), using the administrator's session and Storage RLS; transient failures use exponential retries, offline uploads pause and resume when connectivity returns, and an object-name conflict is retried with a fresh UUID. The Edge Function does not receive PDF bytes. The local `tus-js-client` bundle is served from the Worker; if it fails to load, the dashboard falls back to a signed upload URL and XHR progress. Published brochure files and covers are served through short-lived signed URLs.
 3. The `brochure-upload` Edge Function is authorization-only and is not required for the direct Storage upload flow. If you deploy it, run `supabase functions deploy brochure-upload --project-ref YOUR_PROJECT_REF`; `supabase/config.toml` disables gateway JWT verification so preflight reaches the handler, which answers `OPTIONS` before authentication and checks `is_admin()` for GET requests. It never accepts a PDF body or uses a service-role key.
 4. Confirm deployment with `supabase functions list --project-ref YOUR_PROJECT_REF` and inspect the `brochure-upload` logs in **Edge Functions → brochure-upload → Logs** if its authorization endpoint returns 5xx or 404. Check its CORS preflight from PowerShell:
 
@@ -48,13 +48,13 @@ After running the SQL:
    Expect `200` or `204`, `Access-Control-Allow-Origin` matching the Worker origin, `Access-Control-Allow-Methods` including `GET`, and `Access-Control-Allow-Headers` including the requested headers.
 5. In **Storage → Policies**, verify the policies in `supabase/brochures.sql`: authenticated admins can insert/update/delete in both buckets; signed reads are allowed to admins and to anyone only when the matching brochure row is published. Do not restore public buckets or add broader public read/write policies. If the schema has not been applied, run the updated `supabase/brochures.sql` in the SQL Editor; it is idempotent and sets both buckets private.
 6. Keep Google sign-in enabled under **Authentication → Sign In / Providers → Google**. `is_admin()` requires an active Google session, a verified Google email, and an exact lower-case match in `public.admin_emails`.
-7. Open `/admin-api/dashboard.html`, sign in with the allowlisted Google account, and select **Brochures**. Upload PDFs, review the generated cover and metadata, and keep new uploads as drafts until ready to publish.
+7. Open `/admin-api/dashboard.html`, sign in with the allowlisted Google account, and select **Brochures**. Upload PDFs, review the generated cover and metadata, and keep new uploads as drafts until ready to publish. Active uploads pause the dashboard's 30-minute inactivity timer; an offline token refresh preserves the local session and offers a retry rather than signing the administrator out.
 
 The browser uses the same Supabase project and Storage buckets as Listings; brochure PDFs are not copied into the Cloudflare static asset bundle. The default 25 MiB file limit is defined in `supabase/functions/_shared/brochure-limits.mjs`, checked client-side, and enforced by the bucket. Cloudflare's static asset limit does not apply to files stored in Supabase Storage. Supabase documents a 50 MB global maximum on Free projects (and higher limits on paid plans); the repository cannot reveal this project's actual subscription or configured global limit, so verify that in **Project → Storage → Settings** before publishing.
 
 The admin Listings screen queries Supabase PostgREST directly (`/rest/v1/listings`) through `supabase-js`; it does not call `brochure-upload`. The Brochures screen also reads `/rest/v1/brochures` and `/rest/v1/listings` directly; PDFs and cover images upload directly to Storage. If a signed-in admin query returns an empty result rather than an HTTP error, confirm `public.is_admin()` returns `true` for that session and that the corresponding admin-read RLS policies from the SQL files have been applied. The deployed database's policies and `admin_emails` rows must be checked in Supabase; the repository only records the intended schema.
 
-The browser checks the `.pdf` extension, 25 MiB limit, and `%PDF-` signature before upload, then checks the stored object's size and content type before inserting the draft row. If row insertion fails, it removes any partial row and uploaded objects. Cover generation with pdf.js is non-fatal: if rendering fails, the brochure is saved with no cover and the list displays its fallback icon. Database triggers record upload, edit, publish/unpublish, replacement, and delete events in `public.brochure_activity_log`.
+The browser checks the `.pdf` extension, `application/pdf` content type, 25 MiB limit, and `%PDF-` signature before upload, then checks the stored object's size and content type before inserting the draft row. A failed or cancelled attempt removes any partial object and draft row; the title and description remain in the editor after a failure. Cover generation with pdf.js is non-fatal: if rendering fails, the brochure is saved with no cover and the list displays its fallback icon. Database triggers record upload, edit, publish/unpublish, replacement, and delete events in `public.brochure_activity_log`.
 
 For read-only verification in **SQL Editor**, run these queries:
 
@@ -141,22 +141,26 @@ Create an OAuth client with type **Web application**:
 
 - **Authorized JavaScript origins**
   - `https://islandshoreline.org`
+  - `https://ish-properties-2026.islandshorelinerealtor.workers.dev`
   - `http://localhost:3000` (local Wrangler testing only)
 - **Authorized redirect URI**
-  - Copy the exact callback shown by Supabase at **Authentication → Sign In / Providers → Google**. It has this project-specific form: `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`.
+  - `https://abyskppbjlrhmnjofoni.supabase.co/auth/v1/callback`
 
-The real production origin is `https://islandshoreline.org`. The Supabase project reference is not present in this workspace, so the callback's project-specific hostname must be copied from your Supabase dashboard; do not guess it.
+Keep this Supabase callback URI unchanged when switching between staging and production. Add the staging website as an additional JavaScript origin; do not replace the callback URI with a Workers or website URL.
 
 ### Supabase Dashboard
 
 1. Open **Authentication → Sign In / Providers → Google** and enable Google.
 2. Enter the Google OAuth **Client ID** and **Client Secret only in this Supabase dashboard form**.
 3. Open **Authentication → URL Configuration**:
-   - **Site URL for the current staging deployment:** `https://ish-properties-2026.islandshorelinerealtor.workers.dev`
-   - **Redirect URLs:**
+   - Set **Site URL** to the primary origin currently being used:
+     - Staging: `https://ish-properties-2026.islandshorelinerealtor.workers.dev`
+     - Production: `https://islandshoreline.org`
+   - Keep both deployment dashboard URLs in **Redirect URLs**:
      - `https://ish-properties-2026.islandshorelinerealtor.workers.dev/admin-api/dashboard.html`
+     - `https://islandshoreline.org/admin-api/dashboard.html`
      - `http://localhost:3000/admin-api/dashboard.html` (only if testing locally)
-4. Save the settings. Sign-in uses PKCE and returns to the exact dashboard URL.
+4. Save the settings. Sign-in builds the dashboard redirect from the current page's origin and returns to that same host.
 
 ### Google Cloud OAuth client for staging
 
@@ -165,6 +169,7 @@ The real production origin is `https://islandshoreline.org`. The Supabase projec
   `https://abyskppbjlrhmnjofoni.supabase.co/auth/v1/callback`
   This callback is not the Cloudflare dashboard URL.
 - In the Supabase Google provider settings, use this same Google OAuth Web client ID and secret. Keep the secret in Supabase only.
+- Keep the existing production JavaScript origin `https://islandshoreline.org` and the Supabase callback URI unchanged. Add staging as an additional JavaScript origin; do not replace the Supabase callback with a Workers or website URL.
 
 The dashboard calls the `is_admin()` RPC after restoring the session. A false result signs the browser out and shows the generic message “This Google account is not authorized.” Authorization is also enforced by listing and Storage RLS, not by the dashboard UI.
 

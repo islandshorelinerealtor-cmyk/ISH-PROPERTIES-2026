@@ -10,6 +10,7 @@
   const authTitle = $('#auth-title');
   const authMessage = $('#auth-message');
   const authLoginLink = $('#auth-login-link');
+  const authRetryButton = $('#auth-retry-button');
   const shell = $('#admin-shell');
   const notice = $('#notice');
   const view = $('#view');
@@ -26,6 +27,7 @@
   let lastSaveAt = 0;
   let searchTimer;
   let lastActivityAt = 0;
+  let uploadActive = false;
   let activeView = '';
   let viewGeneration = 0;
 
@@ -82,6 +84,29 @@
     notice.textContent = '';
     notice.className = 'notice';
   };
+  function showOfflineRetryNotice() {
+    showNotice('Your connection dropped. Check your internet and try again. Your work is not lost.', 'error');
+    const retry = document.createElement('button');
+    retry.className = 'button button-outline';
+    retry.type = 'button';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', async () => {
+      try {
+        const { data, error } = await clientFor().auth.refreshSession();
+        if (error) throw error;
+        if (!data?.session) throw new Error('The server rejected your session.');
+        clearNotice();
+      } catch (error) {
+        const status = Number(error?.status || error?.statusCode);
+        if (status === 401 || status === 403) {
+          showAuthState('Session rejected', 'The server rejected your session. Sign in again to continue.', true);
+        } else {
+          showOfflineRetryNotice();
+        }
+      }
+    }, { once: true });
+    notice.append(retry);
+  }
   const clientFor = () => window.ISHSupabase.getClient();
   const isCurrentView = token => token === viewGeneration;
   const viewRouter = {
@@ -121,7 +146,7 @@
     return token;
   }
 
-  function showAuthState(title, message, showLink, diagnosticCode) {
+  function showAuthState(title, message, showLink, diagnosticCode, showRetry = false) {
     authTitle.textContent = title;
     authMessage.replaceChildren(document.createTextNode(message));
     if (diagnosticCode) {
@@ -131,6 +156,7 @@
       authMessage.append(diagnostic);
     }
     authLoginLink.hidden = !showLink;
+    authRetryButton.hidden = !showRetry;
     authCheck.hidden = false;
     shell.hidden = true;
   }
@@ -161,12 +187,48 @@
     return code;
   }
 
+  async function restartGoogleSignIn(client) {
+    const redirectTo = new URL('/admin-api/dashboard.html', window.location.origin).href;
+    const { error } = await window.ISHSupabase.beginGoogleSignIn(client, redirectTo);
+    if (error) throw error;
+  }
+
+  function showVerifierRetry() {
+    showAuthState(
+      'Sign-in needs another try',
+      'Your sign-in could not be completed because the browser lost its sign-in data. Please start again from this page and do not refresh or switch tabs',
+      true,
+      'E-EXCHANGE',
+      true
+    );
+  }
+
+  authRetryButton.addEventListener('click', async () => {
+    authRetryButton.disabled = true;
+    try {
+      window.ISHSupabase.clearProjectAuthStorage();
+      await restartGoogleSignIn(clientFor());
+    } catch (error) {
+      const code = reportAuthError(error, { phase: 'oauth-init' });
+      showAuthState(
+        'Sign-in needs another try',
+        authMessages[code] || 'Google sign-in could not be completed. Try again.',
+        false,
+        code,
+        true
+      );
+    } finally {
+      authRetryButton.disabled = false;
+    }
+  });
+
   function clearIdleTimer() {
     window.clearTimeout(idleTimer);
   }
 
   async function expireIdleSession() {
     clearIdleTimer();
+    if (uploadActive) return;
     try {
       await clearSupabaseSession();
     } catch {
@@ -177,6 +239,12 @@
   }
 
   function recordActivity() {
+    if (uploadActive) {
+      lastActivityAt = Date.now();
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityAt));
+      clearIdleTimer();
+      return;
+    }
     if (Date.now() - lastActivityAt >= IDLE_LIMIT) {
       void expireIdleSession();
       return;
@@ -185,6 +253,20 @@
     localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityAt));
     clearIdleTimer();
     idleTimer = window.setTimeout(expireIdleSession, IDLE_LIMIT);
+  }
+
+  function setUploadActive(active) {
+    uploadActive = Boolean(active);
+    if (uploadActive) {
+      lastActivityAt = Date.now();
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityAt));
+      clearIdleTimer();
+    } else if (!shell.hidden) {
+      lastActivityAt = Date.now();
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityAt));
+      clearIdleTimer();
+      idleTimer = window.setTimeout(expireIdleSession, IDLE_LIMIT);
+    }
   }
 
   async function clearSupabaseSession() {
@@ -214,6 +296,11 @@
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) recordActivity();
     });
+    window.addEventListener('ish:upload-activity', event => setUploadActive(event.detail?.active));
+    window.addEventListener('offline', () => {
+      if (shell.hidden || uploadActive) return;
+      showOfflineRetryNotice();
+    });
     lastActivityAt = Date.now();
     localStorage.setItem(LAST_ACTIVITY_KEY, String(lastActivityAt));
     idleTimer = window.setTimeout(expireIdleSession, IDLE_LIMIT);
@@ -221,7 +308,8 @@
 
   async function verifySession() {
     const search = new URLSearchParams(location.search);
-    const newOAuthSession = search.has('code');
+    const hasOAuthCode = search.has('code') ||
+      window.ISHSupabase.hasPendingOAuthCode();
     if (search.has('error') || search.has('error_description')) {
       const cancelled = search.get('error') === 'access_denied';
       const code = cancelled ? null : reportAuthError(
@@ -240,11 +328,15 @@
     let requestContext = { target: 'session' };
     try {
       const supabase = clientFor();
-      if (search.has('code')) {
+      if (hasOAuthCode) {
         requestContext = { phase: 'exchange' };
-        const { error } = await supabase.auth.exchangeCodeForSession(search.get('code'));
-        if (error) throw error;
-        history.replaceState({}, '', location.pathname);
+        const redirectTo = new URL('/admin-api/dashboard.html', window.location.origin).href;
+        const exchangeResult = await window.ISHSupabase.exchangeOAuthCallback(supabase, redirectTo);
+        if (exchangeResult === 'restarted') return;
+        if (exchangeResult === 'retry') {
+          showVerifierRetry();
+          return;
+        }
         localStorage.removeItem(LAST_ACTIVITY_KEY);
       }
       requestContext = { target: 'session' };
@@ -282,7 +374,7 @@
         return;
       }
       const previousActivity = Number(localStorage.getItem(LAST_ACTIVITY_KEY));
-      if (!newOAuthSession && previousActivity && Date.now() - previousActivity >= IDLE_LIMIT) {
+      if (!hasOAuthCode && previousActivity && Date.now() - previousActivity >= IDLE_LIMIT) {
         try {
           await clearSupabaseSession();
         } catch {
@@ -298,6 +390,16 @@
       navigateTo('dashboard');
     } catch (error) {
       const code = reportAuthError(error, requestContext);
+      if (requestContext.phase === 'exchange') {
+        showAuthState(
+          'Sign-in needs another try',
+          'Google sign-in could not be completed. Try again to restart securely.',
+          false,
+          code,
+          true
+        );
+        return;
+      }
       const configured = code === 'E-CONFIG' || code === 'E-CLIENT-LOAD';
       showAuthState(
         code === 'E-SETUP-FUNCTION' ? 'Admin sign-in is not set up' : configured ? 'Sign-in unavailable' : 'Service unreachable',
@@ -1378,6 +1480,7 @@
       client = window.ISHSupabase.getClient();
       client.auth.onAuthStateChange(event => {
         if (event === 'SIGNED_OUT' && !authCheck.hidden) return;
+        if (event === 'SIGNED_OUT' && (uploadActive || !navigator.onLine)) return;
         if (event === 'SIGNED_OUT') showAuthState('Signed out', 'Your session has ended. Sign in again to continue.', true);
       });
     } catch {

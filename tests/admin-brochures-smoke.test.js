@@ -28,10 +28,26 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   const requests = [];
   const loggedErrors = [];
   const loggedWarnings = [];
+  const pdfRenderCalls = [];
   const brochures = [];
+  const tusObjectNames = [];
+  const tusResponses = [];
+  const idleCallbacks = [];
   let uploadedFile = null;
+  let refreshFailure = null;
+  let refreshCalls = 0;
+  let signOutCalls = 0;
+  let holdNextTus = false;
+  let pendingTusOptions = null;
   let failNextInsert = false;
   let nextId = 0;
+  window.__pdfjs = {
+    GlobalWorkerOptions: {},
+    getDocument(options) {
+      pdfRenderCalls.push(options);
+      return { promise: Promise.reject(new Error('Invalid PDF: damaged or unreadable')) };
+    }
+  };
   const brochure = {
     id: 'brochure-id',
     title: 'Company profile',
@@ -49,7 +65,11 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     created_at: '2026-01-01T00:00:00Z'
   };
   brochures.push(brochure);
-  const session = { access_token: '', user: { email: 'admin@example.test' } };
+  const session = {
+    access_token: '',
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { email: 'admin@example.test' }
+  };
   const query = {
     select() { return this; },
     eq() { return this; },
@@ -61,6 +81,13 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   const client = {
     auth: {
       getSession: async () => ({ data: { session }, error: null }),
+      refreshSession: async () => {
+        refreshCalls += 1;
+        return refreshFailure
+          ? { data: { session: null }, error: refreshFailure }
+          : { data: { session }, error: null };
+      },
+      signOut: async () => { signOutCalls += 1; return { error: null }; },
       onAuthStateChange() {}
     },
     rpc: async () => ({ data: true, error: null }),
@@ -81,13 +108,38 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   };
 
   window.ISH_SUPABASE_CONFIG = { url: 'https://example.supabase.co', anonKey: '' };
-  window.ISHSupabase = { getClient: () => client };
+  window.ISHSupabase = { getClient: () => client, hasPendingOAuthCode: () => false };
+  const nativeSetTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (callback, delay, ...args) => {
+    if (delay === 30 * 60 * 1000) {
+      idleCallbacks.push(callback);
+      return idleCallbacks.length;
+    }
+    return nativeSetTimeout(callback, delay, ...args);
+  };
   Object.defineProperty(window.crypto, 'randomUUID', { value: () => `test-id-${++nextId}` });
   window.tus = {
     Upload: class {
       constructor(file, options) { this.file = file; this.options = options; }
       findPreviousUploads() { return Promise.resolve([]); }
       start() {
+        tusObjectNames.push(this.options.metadata.objectName);
+        if (holdNextTus) {
+          holdNextTus = false;
+          uploadedFile = this.file;
+          pendingTusOptions = this.options;
+          return;
+        }
+        const response = tusResponses.shift();
+        if (response) {
+          const error = new Error('TUS request failed');
+          error.originalResponse = {
+            getStatus: () => response.status,
+            getBody: () => JSON.stringify({ code: response.code, message: response.message })
+          };
+          window.setTimeout(() => this.options.onError(error), 0);
+          return;
+        }
         uploadedFile = this.file;
         window.setTimeout(() => this.options.onSuccess(), 0);
       }
@@ -141,7 +193,7 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
         source = source.replace(
           "import('/admin-api/brochure-limits.mjs')",
           `import('${pathToFileURL(path.join(root, 'supabase', 'functions', '_shared', 'brochure-limits.mjs')).href}')`
-        );
+        ).replace('import(PDFJS_URL)', 'Promise.resolve(window.__pdfjs)');
       }
       window.eval(source);
     }
@@ -151,6 +203,15 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       () => window.document.querySelector('#view [data-action="edit"]') && storageCalls.length > 0,
       'brochure rows and signed cover URL'
     );
+    const existingCheckbox = window.document.querySelector('[data-select-brochure]');
+    existingCheckbox.checked = true;
+    existingCheckbox.dispatchEvent(new window.Event('change', { bubbles: true }));
+    window.document.querySelector('[data-action="generate-missing-covers"]').click();
+    await waitFor(
+      () => window.document.querySelector('#brochure-cover-backfill-progress')?.textContent.includes('skipped (already has a cover)'),
+      'backfill skips a brochure that already has a cover'
+    );
+    assert.equal(storageCalls.some(([bucket]) => bucket === 'brochures'), false);
 
     window.document.querySelector('#view [data-action="edit"]').click();
     await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'brochure editor');
@@ -170,10 +231,35 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     const createForm = window.document.querySelector('#brochure-editor-form');
     createForm.elements.title.value = 'End-to-end upload';
     createForm.elements.title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    createForm.elements.description.value = 'Description stays after an upload error.';
     const pdf = new window.File([new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52])], 'end-to-end.pdf', {
       type: 'application/pdf'
     });
     Object.defineProperty(createForm.elements.pdf, 'files', { configurable: true, value: [pdf] });
+    createForm.elements.pdf.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, 'cover preparation before upload');
+    assert.match(createForm.querySelector('#brochure-cover-warning').textContent,
+      /The cover could not be created from this PDF: The PDF appears damaged or unreadable\./);
+    assert.ok(createForm.querySelector('[data-editor-cover-retry]'));
+    assert.ok(createForm.querySelector('[data-editor-cover-manual]'));
+    const beforeRetry = pdfRenderCalls.length;
+    createForm.querySelector('[data-editor-cover-retry]').click();
+    await waitFor(() => pdfRenderCalls.length > beforeRetry, 'cover retry');
+    assert.ok(beforeRetry > 0, 'page-1 generation ran before Retry');
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, 'cover retry completion');
+    tusResponses.push({
+      status: 400,
+      code: 'InvalidMimeType',
+      message: 'Unsupported content type. Expected application/pdf.'
+    });
+    createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, '400 upload failure handling');
+    assert.match(window.document.querySelector('#notice').textContent, /application\/pdf/, JSON.stringify(loggedErrors));
+    assert.equal(createForm.elements.title.value, 'End-to-end upload');
+    assert.equal(createForm.elements.description.value, 'Description stays after an upload error.');
+    assert.ok(loggedErrors.some(args => args[1]?.status === 400 && args[1]?.code === 'InvalidMimeType'));
+
+    tusResponses.push({ status: 409, code: 'Duplicate', message: 'The object already exists.' });
     createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(
       () => requests.some(request => request.method === 'POST' && request.pathname === '/rest/v1/brochures') ||
@@ -193,11 +279,71 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     ).body);
     assert.equal(uploadedRecord.status, 'draft');
     assert.equal(uploadedRecord.file_name, 'end-to-end.pdf');
+    assert.notEqual(tusObjectNames.at(-1), tusObjectNames.at(-2), 'a 409 must retry with a new object name');
     assert.equal(uploadedRecord.file_size, pdf.size);
     assert.equal(uploadedRecord.cover_path, null);
-    assert.equal(window.document.querySelector('#notice').textContent.includes('Brochure saved.'), true);
-    assert.equal(loggedWarnings.some(args => args[0] === '[W-COVER]'), true);
+    assert.ok(pdfRenderCalls.length >= 1, 'cover generation is attempted for the selected PDF');
+    assert.match(window.document.querySelector('#notice').textContent, /Brochure saved as draft/);
     assert.equal(loggedErrors.some(args => /ReferenceError/.test(args[0])), false);
+
+    window.document.querySelector('#view [data-action="brochure-new"]').click();
+    await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'offline refresh editor');
+    const offlineForm = window.document.querySelector('#brochure-editor-form');
+    offlineForm.elements.title.value = 'Offline refresh retry';
+    offlineForm.elements.title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const offlinePdf = new window.File([new Uint8Array([37, 80, 68, 70, 45])], 'offline.pdf', {
+      type: 'application/pdf'
+    });
+    Object.defineProperty(offlineForm.elements.pdf, 'files', { configurable: true, value: [offlinePdf] });
+    offlineForm.elements.pdf.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => !offlineForm.querySelector('[type="submit"]').disabled, 'offline cover preparation');
+    session.expires_at = Math.floor(Date.now() / 1000) + 30;
+    refreshFailure = new TypeError('Failed to fetch');
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    assert.ok(session.expires_at <= Math.floor(Date.now() / 1000) + 120);
+    assert.ok(offlineForm.elements.pdf.files[0]);
+    offlineForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !offlineForm.querySelector('[type="submit"]').disabled, 'offline refresh failure');
+    assert.ok(refreshCalls > 0, `refreshSession was not called; ${JSON.stringify(loggedErrors)}`);
+    assert.match(window.document.querySelector('#notice').textContent,
+      /Your connection dropped\. Check your internet and try again\. Your work is not lost\./,
+      JSON.stringify(loggedErrors));
+    assert.ok(window.document.querySelector('#notice button')?.textContent.includes('Retry'));
+    assert.equal(signOutCalls, 0, 'an offline refresh failure must not sign the administrator out');
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
+    refreshFailure = null;
+    session.expires_at = Math.floor(Date.now() / 1000) + 3600;
+    await waitFor(
+      () => !offlineForm.querySelector('[type="submit"]').disabled,
+      'offline retry button reset'
+    );
+    assert.ok(refreshCalls >= 1);
+
+    window.SupabaseDashboardRouter.navigate('brochures');
+    await waitFor(() => window.document.querySelector('#view [data-action="brochure-new"]'), 'brochures list for active upload');
+    window.document.querySelector('#view [data-action="brochure-new"]').click();
+    await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'active upload editor');
+    const activeForm = window.document.querySelector('#brochure-editor-form');
+    activeForm.elements.title.value = 'Upload activity';
+    activeForm.elements.title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const activePdf = new window.File([new Uint8Array([37, 80, 68, 70, 45])], 'active.pdf', {
+      type: 'application/pdf'
+    });
+    Object.defineProperty(activeForm.elements.pdf, 'files', { configurable: true, value: [activePdf] });
+    activeForm.elements.pdf.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => !activeForm.querySelector('[type="submit"]').disabled, 'activity cover preparation');
+    holdNextTus = true;
+    activeForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => pendingTusOptions, 'paused upload request');
+    const idleCallback = idleCallbacks[idleCallbacks.length - 1];
+    idleCallback();
+    assert.equal(signOutCalls, 0, 'idle timeout must not sign out during an upload');
+    pendingTusOptions.onSuccess();
+    await waitFor(
+      () => requests.some(request => request.method === 'POST' && request.pathname === '/rest/v1/brochures' &&
+        JSON.parse(request.body).title === 'Upload activity'),
+      'active upload completion'
+    );
 
     window.document.querySelector('#view [data-action="brochure-new"]').click();
     await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'second new brochure form');
@@ -208,6 +354,8 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       type: 'application/pdf'
     });
     Object.defineProperty(failedForm.elements.pdf, 'files', { configurable: true, value: [failedPdf] });
+    failedForm.elements.pdf.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => !failedForm.querySelector('[type="submit"]').disabled, 'failed insert cover preparation');
     failNextInsert = true;
     failedForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(
