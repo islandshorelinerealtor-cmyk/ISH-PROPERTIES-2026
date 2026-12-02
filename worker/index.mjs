@@ -1,4 +1,4 @@
-const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
+const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
 const PRODUCTION_SITE_URL = 'https://islandshoreline.org';
 const LISTING_COLUMNS = [
   'id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths',
@@ -69,6 +69,120 @@ async function getPublishedListing(config, slug) {
   return rows[0] || null;
 }
 
+function encodeStoragePath(value) {
+  return String(value || '').split('/').map(encodeURIComponent).join('/');
+}
+
+function normalizeSignedStorageUrl(signedUrl, supabaseUrl) {
+  const url = new URL(signedUrl, supabaseUrl);
+  if (url.origin !== new URL(supabaseUrl).origin) throw new Error('Invalid signed storage URL.');
+  const objectPath = url.pathname.match(/^\/(?:storage\/v1\/)?object\/(.+)$/);
+  if (!objectPath) throw new Error('Invalid signed storage URL.');
+  url.pathname = `/storage/v1/object/${objectPath[1]}`;
+  return url.href;
+}
+
+function brochureDownloadName(title) {
+  const base = String(title || 'Brochure').normalize('NFKC')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ').trim().replace(/\.pdf$/i, '')
+    .replace(/[. ]+$/, '').slice(0, 160) || 'Brochure';
+  return `${base}.pdf`;
+}
+
+function brochureFileError(status, message) {
+  const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Brochure unavailable</title><body><main><h1>Brochure unavailable</h1><p>${escapeHtml(message)}</p><a href="/brochures/">Return to brochures</a></main></body></html>`;
+  return new Response(html, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    }
+  });
+}
+
+async function serveBrochureFile(config, request, id) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    return brochureFileError(404, 'This brochure could not be found.');
+  }
+  const brochureQuery = new URLSearchParams({
+    select: 'id,title,file_path',
+    id: `eq.${id}`,
+    status: 'eq.published',
+    limit: '1'
+  });
+  let brochureResponse;
+  try {
+    brochureResponse = await supabaseRequest(config, '/rest/v1/brochures', `?${brochureQuery}`);
+  } catch {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+  if (!brochureResponse.ok) {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+  let brochureRows;
+  try {
+    brochureRows = await brochureResponse.json();
+  } catch {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+  const brochure = Array.isArray(brochureRows) ? brochureRows[0] : null;
+  if (!brochure || typeof brochure.file_path !== 'string' || !brochure.file_path) {
+    return brochureFileError(404, 'This brochure could not be found.');
+  }
+
+  const download = new URL(request.url).searchParams.get('download') === '1';
+  const signPath = `/storage/v1/object/sign/brochures/${encodeStoragePath(brochure.file_path)}`;
+  let signedResponse;
+  try {
+    signedResponse = await fetch(`${config.url}${signPath}`, {
+      method: 'POST',
+      headers: {
+        apikey: config.anonKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({
+        expiresIn: 60,
+        ...(download ? { download: brochureDownloadName(brochure.title) } : {})
+      })
+    });
+  } catch {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+  if (!signedResponse.ok) {
+    const fileMissing = signedResponse.status === 400 || signedResponse.status === 404;
+    return brochureFileError(
+      fileMissing ? 404 : 503,
+      fileMissing
+        ? 'This brochure file is no longer available.'
+        : 'This brochure is temporarily unavailable. Please try again later.'
+    );
+  }
+  let signedData;
+  try {
+    signedData = await signedResponse.json();
+  } catch {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+  if (typeof signedData.signedURL !== 'string') {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+  try {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: normalizeSignedStorageUrl(signedData.signedURL, config.url),
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer'
+      }
+    });
+  } catch {
+    return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
+  }
+}
+
 async function getPublishedListings(config, columns = LISTING_COLUMNS) {
   const results = [];
   for (let offset = 0; ; offset += 1000) {
@@ -105,6 +219,12 @@ async function getBrandAssets(request, env) {
 
 async function serveApi(request, env, pathname) {
   const config = await getSupabaseConfig(request, env);
+  const brochureFileMatch = pathname.match(/^\/api\/public\/brochures\/([0-9a-f-]+)\/file$/i);
+  if (brochureFileMatch) {
+    if (request.method !== 'GET') return brochureFileError(405, 'This brochure link is not available.');
+    if (!config) return brochureFileError(503, 'This brochure service is temporarily unavailable.');
+    return serveBrochureFile(config, request, brochureFileMatch[1]);
+  }
   if (pathname === '/api/public/listings' || /^\/api\/public\/listings\/[a-z0-9-]+$/i.test(pathname)) {
     if (!config) return Response.json({ error: 'Property service is not configured.' }, { status: 503 });
     try {
@@ -364,4 +484,11 @@ export async function handleRequest(request, env) {
 
 export default { fetch: handleRequest };
 
-export const __test__ = { escapeHtml, getSiteOrigin, mapListing, propertyMetadata };
+export const __test__ = {
+  brochureDownloadName,
+  escapeHtml,
+  getSiteOrigin,
+  mapListing,
+  normalizeSignedStorageUrl,
+  propertyMetadata
+};

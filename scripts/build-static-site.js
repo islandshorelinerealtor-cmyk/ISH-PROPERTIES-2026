@@ -276,13 +276,7 @@ function copyAdminSite() {
       fs.copyFileSync(sourcePath, destinationPath);
     }
   }
-  const pdfjsDirectory = path.join(root, 'node_modules', 'pdfjs-dist', 'build');
-  const pdfjsOutputDirectory = path.join(adminOutputDirectory, 'pdfjs');
-  fs.mkdirSync(pdfjsOutputDirectory, { recursive: true });
   fs.copyFileSync(path.join(root, 'supabase', 'functions', '_shared', 'brochure-limits.mjs'), path.join(adminOutputDirectory, 'brochure-limits.mjs'));
-  for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
-    fs.copyFileSync(path.join(pdfjsDirectory, file), path.join(pdfjsOutputDirectory, file));
-  }
   const leafletDirectory = path.join(root, 'node_modules', 'leaflet', 'dist');
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.css'), path.join(outputDirectory, 'assets', 'css', 'leaflet.css'));
   fs.copyFileSync(path.join(leafletDirectory, 'leaflet.js'), path.join(outputDirectory, 'assets', 'js', 'leaflet.js'));
@@ -845,7 +839,7 @@ async function buildStaticSiteAt(configOverride) {
     '/admin-api/*',
     '  Cache-Control: no-store',
     '  X-Robots-Tag: noindex, nofollow',
-    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://*.supabase.co https://accounts.google.com https://api.geoapify.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
+    "  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://*.supabase.co https://accounts.google.com https://api.geoapify.com; frame-src 'self' https://accounts.google.com; upgrade-insecure-requests",
     '',
     '/config.js',
     '  Cache-Control: no-store',

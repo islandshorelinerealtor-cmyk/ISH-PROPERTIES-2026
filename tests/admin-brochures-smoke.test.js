@@ -29,7 +29,9 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   const loggedErrors = [];
   const loggedWarnings = [];
   const pdfRenderCalls = [];
+  const pdfPageRenderCalls = [];
   const brochures = [];
+  const signedUploadUrls = [];
   const tusObjectNames = [];
   const tusResponses = [];
   const idleCallbacks = [];
@@ -40,12 +42,31 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   let holdNextTus = false;
   let pendingTusOptions = null;
   let failNextInsert = false;
+  let shouldFailCoverRender = true;
   let nextId = 0;
   window.__pdfjs = {
     GlobalWorkerOptions: {},
     getDocument(options) {
       pdfRenderCalls.push(options);
-      return { promise: Promise.reject(new Error('Invalid PDF: damaged or unreadable')) };
+      if (shouldFailCoverRender) {
+        return { promise: Promise.reject(new Error('Invalid PDF: damaged or unreadable')) };
+      }
+      return {
+        promise: Promise.resolve({
+          numPages: 2,
+          async getPage() {
+            return {
+              getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale }),
+              render(options) {
+                pdfPageRenderCalls.push(options);
+                return { promise: Promise.resolve() };
+              },
+              cleanup() {}
+            };
+          },
+          async destroy() {}
+        })
+      };
     }
   };
   const brochure = {
@@ -65,6 +86,16 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     created_at: '2026-01-01T00:00:00Z'
   };
   brochures.push(brochure);
+  const brochureWithoutCover = {
+    ...brochure,
+    id: 'brochure-without-cover',
+    title: 'Brochure without cover',
+    slug: 'brochure-without-cover',
+    file_path: 'brochure-without-cover.pdf',
+    file_name: 'brochure-without-cover.pdf',
+    cover_path: null
+  };
+  brochures.push(brochureWithoutCover);
   const session = {
     access_token: '',
     expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -97,7 +128,13 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
         return {
           async createSignedUrl(filePath) {
             storageCalls.push([bucket, filePath]);
-            return { data: { signedUrl: `https://example.test/${bucket}/${filePath}` }, error: null };
+            return {
+              data: { signedUrl: `https://example.supabase.co/storage/v1/object/sign/${bucket}/${filePath}?token=test-token` },
+              error: null
+            };
+          },
+          async createSignedUploadUrl(filePath) {
+            return { data: { signedUrl: `/object/upload/sign/${filePath}?token=test-token` }, error: null };
           },
           async info() {
             return { data: { size: uploadedFile.size, mimetype: 'application/pdf' }, error: null };
@@ -148,6 +185,27 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   };
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    fillRect() {},
+    set fillStyle(_value) {}
+  });
+  window.HTMLCanvasElement.prototype.toBlob = callback => callback(new window.Blob([
+    new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])
+  ], { type: 'image/webp' }));
+  window.XMLHttpRequest = class {
+    constructor() { this.upload = {}; }
+    open(_method, url) {
+      if (String(url).includes('/object/upload/sign/')) signedUploadUrls.push(String(url));
+    }
+    setRequestHeader() {}
+    send(file) {
+      uploadedFile = file;
+      this.status = 200;
+      this.responseText = '{}';
+      window.setTimeout(() => this.onload?.(), 0);
+    }
+    abort() {}
+  };
   window.console.error = (...args) => loggedErrors.push(args);
   window.console.warn = (...args) => loggedWarnings.push(args);
   window.fetch = async (input, options = {}) => {
@@ -169,10 +227,24 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
         };
       }
       brochures.push(JSON.parse(options.body));
+    } else if (url.pathname === '/rest/v1/brochures' && method === 'PATCH' &&
+        url.searchParams.get('cover_path') === 'is.null') {
+      const row = brochures.find(item => item.id === url.searchParams.get('id').replace('eq.', ''));
+      if (row && !row.cover_path) {
+        Object.assign(row, JSON.parse(options.body));
+        data = [{ ...row }];
+      }
+    } else if (url.hostname === 'example.supabase.co' &&
+        url.pathname === '/storage/v1/object/sign/brochures/brochure-without-cover.pdf') {
+      return {
+        ok: true,
+        status: 200,
+        blob: async () => new window.Blob(['%PDF-1.4 valid brochure'], { type: 'application/pdf' })
+      };
     }
     return {
       ok: true,
-      status: ['PATCH', 'POST'].includes(method) ? 204 : 200,
+      status: data !== null ? 200 : ['PATCH', 'POST'].includes(method) ? 204 : 200,
       text: async () => data === null ? '' : JSON.stringify(data)
     };
   };
@@ -200,18 +272,20 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     await waitFor(() => window.document.querySelector('#admin-shell')?.hidden === false, 'dashboard session check');
     window.SupabaseDashboardRouter.navigate('brochures');
     await waitFor(
-      () => window.document.querySelector('#view [data-action="edit"]') && storageCalls.length > 0,
-      'brochure rows and signed cover URL'
+      () => window.document.querySelector('#view [data-action="edit"]') &&
+        window.document.querySelector('#view img[src*="storage/v1/object/public/brochure-covers"]'),
+      'brochure rows and public cover URL'
     );
-    const existingCheckbox = window.document.querySelector('[data-select-brochure]');
-    existingCheckbox.checked = true;
-    existingCheckbox.dispatchEvent(new window.Event('change', { bubbles: true }));
+    shouldFailCoverRender = false;
     window.document.querySelector('[data-action="generate-missing-covers"]').click();
     await waitFor(
-      () => window.document.querySelector('#brochure-cover-backfill-progress')?.textContent.includes('skipped (already has a cover)'),
-      'backfill skips a brochure that already has a cover'
+      () => window.document.querySelector('#brochure-cover-backfill-progress')?.textContent.includes('Brochure without cover: cover generated'),
+      'backfill downloads and generates a cover for a brochure without one'
     );
-    assert.equal(storageCalls.some(([bucket]) => bucket === 'brochures'), false);
+    assert.ok(brochureWithoutCover.cover_path);
+    assert.deepEqual(storageCalls[0], ['brochures', 'brochure-without-cover.pdf']);
+    assert.equal(Math.round(pdfPageRenderCalls[0].viewport.width), 800);
+    shouldFailCoverRender = true;
 
     window.document.querySelector('#view [data-action="edit"]').click();
     await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'brochure editor');
@@ -223,9 +297,12 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       'brochure form submission'
     );
 
-    assert.deepEqual(storageCalls[0], ['brochure-covers', 'company-profile.webp']);
+    assert.match(window.document.querySelector('#view img').src,
+      /storage\/v1\/object\/public\/brochure-covers\/company-profile\.webp/);
     assert.equal(loggedErrors.some(args => /ReferenceError/.test(args[0])), false);
 
+    await waitFor(() => window.document.querySelector('#view [data-action="brochure-new"]'),
+      'brochure list after editing');
     window.document.querySelector('#view [data-action="brochure-new"]').click();
     await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'new brochure form');
     const createForm = window.document.querySelector('#brochure-editor-form');
@@ -258,6 +335,26 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     assert.equal(createForm.elements.title.value, 'End-to-end upload');
     assert.equal(createForm.elements.description.value, 'Description stays after an upload error.');
     assert.ok(loggedErrors.some(args => args[1]?.status === 400 && args[1]?.code === 'InvalidMimeType'));
+
+    tusResponses.push({
+      status: 400,
+      code: 'InvalidKey',
+      message: 'The object key was rejected.'
+    });
+    createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, '400 storage URL handling');
+    assert.match(window.document.querySelector('#notice').textContent, /HTTP 400.*Storage URL/);
+    assert.ok(loggedErrors.some(args => args[1]?.status === 400 && args[1]?.code === 'InvalidKey'));
+
+    tusResponses.push({
+      status: 403,
+      code: 'AccessDenied',
+      message: 'new row violates row-level security policy'
+    });
+    createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, '403 upload policy handling');
+    assert.match(window.document.querySelector('#notice').textContent, /HTTP 403.*Storage upload policy/);
+    assert.ok(loggedErrors.some(args => args[1]?.status === 403 && args[1]?.code === 'AccessDenied'));
 
     tusResponses.push({ status: 409, code: 'Duplicate', message: 'The object already exists.' });
     createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
@@ -367,6 +464,37 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       request.pathname === '/rest/v1/brochures'), true);
     assert.equal(requests.some(request => request.method === 'DELETE' &&
       request.pathname === '/storage/v1/object/brochures'), true);
+
+    window.SupabaseDashboardRouter.navigate('brochures');
+    await waitFor(() => window.document.querySelector('#view [data-action="brochure-new"]'),
+      'brochures list for signed-upload fallback');
+    window.document.querySelector('#view [data-action="brochure-new"]').click();
+    await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'signed-upload fallback editor');
+    const fallbackForm = window.document.querySelector('#brochure-editor-form');
+    fallbackForm.elements.title.value = 'Signed fallback upload';
+    fallbackForm.elements.title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const largePdfBytes = new Uint8Array(5 * 1024 * 1024);
+    largePdfBytes.set([37, 80, 68, 70, 45]);
+    const largePdf = new window.File([largePdfBytes], 'AYKON CITY TOWER B compressed.pdf', {
+      type: 'application/pdf'
+    });
+    Object.defineProperty(fallbackForm.elements.pdf, 'files', { configurable: true, value: [largePdf] });
+    fallbackForm.elements.pdf.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => !fallbackForm.querySelector('[type="submit"]').disabled,
+      'large PDF cover preparation');
+    window.tus = null;
+    fallbackForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => requests.some(request => request.method === 'POST' &&
+      request.pathname === '/rest/v1/brochures' &&
+      JSON.parse(request.body).title === 'Signed fallback upload'), '5 MiB signed-upload record');
+    const fallbackRecord = JSON.parse(requests.find(request => request.method === 'POST' &&
+      request.pathname === '/rest/v1/brochures' &&
+      JSON.parse(request.body).title === 'Signed fallback upload').body);
+    const fallbackUrl = new URL(signedUploadUrls[0]);
+    assert.equal(fallbackRecord.file_size, 5 * 1024 * 1024);
+    assert.match(fallbackRecord.file_path, /^[a-z0-9-]+\.pdf$/i);
+    assert.equal(fallbackUrl.pathname, `/storage/v1/object/upload/sign/${fallbackRecord.file_path}`);
+    assert.equal(fallbackRecord.file_name, 'AYKON CITY TOWER B compressed.pdf');
   } finally {
     window.close();
   }

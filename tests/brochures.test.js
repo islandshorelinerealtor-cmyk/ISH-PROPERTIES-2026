@@ -18,12 +18,12 @@ test('brochure database setup restricts reads and writes and configures public s
   assert.match(sql, /create unique index if not exists brochures_one_featured_idx/i);
   assert.match(sql, /where id = brochure_id and status = 'published'/i);
   assert.match(sql, /'brochures', 'brochures', false, 26214400, array\['application\/pdf'\]/i);
-  assert.match(sql, /'brochure-covers', 'brochure-covers', false, 2097152, array\['image\/jpeg', 'image\/png', 'image\/webp'\]/i);
+  assert.match(sql, /'brochure-covers', 'brochure-covers', true, 2097152, array\['image\/jpeg', 'image\/png', 'image\/webp'\]/i);
   assert.match(sql, /brochure_activity_log/i);
   assert.match(sql, /consume_brochure_upload_rate_limit/i);
   assert.doesNotMatch(sql, /insert into public\.brochures/i);
   assert.match(sql, /brochures_storage_published_read[\s\S]*?public\.brochures\.status = 'published'/i);
-  assert.match(sql, /brochures_covers_published_read[\s\S]*?public\.brochures\.status = 'published'/i);
+  assert.match(sql, /drop policy if exists brochures_covers_published_read/i);
   assert.match(sql, /brochures_storage_admin_insert[\s\S]*?bucket_id in \('brochures', 'brochure-covers'\) and public\.is_admin\(\)/i);
   assert.match(sql, /brochures_storage_admin_delete[\s\S]*?public\.is_admin\(\)/i);
 });
@@ -33,9 +33,10 @@ test('public brochure requests use only the apikey header and published rows', (
   assert.match(data, /status: 'eq\.published'/);
   assert.match(data, /headers:\s*\{\s*apikey:\s*config\.anonKey\s*\}/);
   assert.doesNotMatch(data, /Authorization\s*:/);
-  assert.match(data, /searchParams\.set\('download', downloadName\)/);
-  assert.match(data, /storage\/v1\/object\/sign/);
-  assert.doesNotMatch(data, /storage\/v1\/object\/public\/brochures/);
+  assert.match(data, /\/api\/public\/brochures\/\$\{encodeURIComponent\(id\)\}\/file/);
+  assert.match(data, /searchParams\.set\('download', '1'\)/);
+  assert.match(data, /storage\/v1\/object\/public\/brochure-covers/);
+  assert.doesNotMatch(data, /storage\/v1\/object\/sign/);
   assert.match(data, /brochure_download/);
 });
 
@@ -50,6 +51,12 @@ test('brochure administration validates PDFs and uses direct resumable uploads',
   assert.match(admin, /retryDelays:\s*delays/);
   assert.match(admin, /removeFingerprintOnSuccess:\s*true/);
   assert.match(admin, /createSignedUploadUrl\(path, \{ upsert: false \}\)/);
+  assert.match(admin, /function normalizeStorageUrl\(storageUrl\)/);
+  assert.match(admin, /url\.pathname = `\/storage\/v1\/object\/\$\{objectPath\[1\]\}`/);
+  assert.match(admin, /normalizeStorageUrl\(data\.signedUrl\)/);
+  assert.match(admin, /\/storage\/v1\/upload\/resumable/);
+  assert.match(admin, /'E-STORAGE-400'/);
+  assert.match(admin, /'E-STORAGE-403'/);
   assert.match(admin, /uploadWithXhr\(signedUrl, 'PUT'/);
   assert.match(admin, /onProgress:\s*\(bytesUploaded, bytesTotal\)/);
   assert.match(admin, /formatMegabytes\(item\.bytesUploaded\)/);
@@ -116,19 +123,25 @@ test('individual brochure deletion confirms, cleans storage, and restores the ro
   assert.match(admin, /void renderRows\(\)/);
 });
 
-test('public brochure cards use published-only signed URLs for private PDFs and covers', () => {
+test('public brochure cards use click-time PDF links and public cover images', () => {
   const page = read('public/js/brochures-page.js');
   const property = read('public/js/property-page.js');
   const sql = read('supabase/brochures.sql');
-  assert.match(page, /signedFileUrl\('brochures'/);
-  assert.match(page, /signedFileUrl\('brochure-covers'/);
+  assert.match(page, /brochureFileUrl\(row\.id\)/);
+  assert.match(page, /target="_blank" rel="noopener noreferrer">View/);
+  assert.match(page, /brochureFileUrl\(row\.id, true\)/);
+  assert.match(page, /publicCoverUrl\(row\.cover_path\)/);
   assert.match(page, /row\.cover_path\s*\?[\s\S]*?:\s*pdfIcon/);
-  assert.match(page, /image\.remove\(\)/);
-  assert.doesNotMatch(page, /image\.parentElement\.innerHTML\s*=\s*pdfIcon/);
+  assert.match(page, /image\.parentElement\.innerHTML\s*=\s*pdfIcon/);
+  assert.match(page, /alt="\$\{escapeHtml\(row\.title\)\} brochure cover"/);
   assert.match(page, /loading="lazy"/);
-  assert.match(property, /signedFileUrl\('brochures'/);
+  assert.match(property, /brochureFileUrl\(brochure\.id, true\)/);
   assert.match(sql, /values \('brochures', 'brochures', false/);
-  assert.match(sql, /values \('brochure-covers', 'brochure-covers', false/);
+  assert.match(sql, /values \('brochure-covers', 'brochure-covers', true/);
+  assert.match(sql, /add column if not exists cover_path text/);
+  assert.match(read('admin/brochures-admin.js'), /pdfjs-dist@4\.10\.38\/build\/pdf\.min\.mjs/);
+  assert.match(read('admin/brochures-admin.js'), /Regenerate missing covers/);
+  assert.match(read('admin/brochures-admin.js'), /state\.rows\.filter\(row => !row\.cover_path\)/);
 });
 
 test('listing requests and render results are scoped to the currently mounted listings view', () => {

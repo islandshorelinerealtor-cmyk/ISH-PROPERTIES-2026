@@ -172,8 +172,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'supabase-dashboard.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'brochures-admin.js')), true);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'admin-ui.js')), true);
-  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.min.mjs')), true);
-  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.worker.min.mjs')), true);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.min.mjs')), false);
+  assert.equal(fs.existsSync(path.join(output, 'admin-api', 'pdfjs', 'pdf.worker.min.mjs')), false);
   assert.equal(fs.existsSync(path.join(output, 'admin-api', 'brochure-limits.mjs')), true);
   const dashboardScripts = [...adminDashboard.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)]
     .map(match => match[1]);
@@ -358,8 +358,8 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.match(headers, /\/site\.webmanifest[\s\S]*?max-age=86400/);
   assert.match(headers, /\/og\/\*[\s\S]*?max-age=31536000/);
   assert.match(headers, /script-src 'self' https:\/\/cdn\.jsdelivr\.net/);
-  assert.match(headers, /\/admin-api\/\*[\s\S]*?worker-src 'self' blob:/);
-  assert.doesNotMatch(headers, /worker-src 'self' blob: https:\/\/cdnjs\.cloudflare\.com/);
+  assert.match(headers, /\/admin-api\/\*[\s\S]*?worker-src 'self' blob: https:\/\/cdn\.jsdelivr\.net/);
   assert.match(headers, /connect-src[^\n]*https:\/\/\*\.supabase\.co/);
+  assert.match(headers, /\/admin-api\/\*[\s\S]*?connect-src 'self' https:\/\/\*\.supabase\.co/);
   assert.match(redirects, /\/about\/ \/page-about\.html 301/);
 });

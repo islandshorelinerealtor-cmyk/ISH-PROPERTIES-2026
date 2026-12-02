@@ -6,8 +6,6 @@
     'file_path', 'file_name', 'file_size', 'page_count', 'cover_path', 'cover_width', 'cover_height',
     'is_featured', 'sort_order', 'status', 'download_count', 'created_at'
   ].join(',');
-  const signedUrlCache = new Map();
-
   function getConfig() {
     const config = window.ISH_SUPABASE_CONFIG;
     if (!config || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url || '') ||
@@ -27,30 +25,15 @@
     return String(value || '').split('/').map(encodeURIComponent).join('/');
   }
 
-  function withDownloadName(signedUrl, downloadName) {
-    const url = new URL(signedUrl);
-    if (downloadName) url.searchParams.set('download', downloadName);
+  function brochureFileUrl(id, download = false) {
+    const url = new URL(`/api/public/brochures/${encodeURIComponent(id)}/file`, location.origin);
+    if (download) url.searchParams.set('download', '1');
     return url.href;
   }
 
-  async function signedFileUrl(bucket, path) {
+  function publicCoverUrl(path) {
     const config = getConfig();
-    const cacheKey = `${bucket}:${path}`;
-    const cached = signedUrlCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now() + 30000) return cached.url;
-    const response = await fetch(`${config.url}/storage/v1/object/sign/${bucket}/${encodeStoragePath(path)}`, {
-      method: 'POST',
-      headers: { apikey: config.anonKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expiresIn: 3600 }),
-      cache: 'no-store'
-    });
-    const data = await response.json();
-    if (!response.ok || typeof data.signedURL !== 'string') {
-      throw new Error('The published brochure file is temporarily unavailable.');
-    }
-    const url = new URL(data.signedURL, config.url).href;
-    signedUrlCache.set(cacheKey, { url, expiresAt: Date.now() + 3600 * 1000 });
-    return url;
+    return new URL(`/storage/v1/object/public/brochure-covers/${encodeStoragePath(path)}`, config.url).href;
   }
 
   async function getPublishedBrochures() {
@@ -132,10 +115,8 @@
     if (companyLink) {
       getFeaturedCompanyProfile().then(brochure => {
         if (!brochure) return;
-        return signedFileUrl('brochures', brochure.file_path).then(url => {
-          companyLink.href = withDownloadName(url, brochure.file_name);
-          companyLink.hidden = false;
-        });
+        companyLink.href = brochureFileUrl(brochure.id, true);
+        companyLink.hidden = false;
       }).catch(() => {
         companyLink.hidden = true;
       });
@@ -146,10 +127,8 @@
     if (propertyLink && propertyId) {
       getListingBrochure(propertyId).then(brochure => {
         if (!brochure) return;
-        return signedFileUrl('brochures', brochure.file_path).then(url => {
-          propertyLink.href = withDownloadName(url, brochure.file_name);
-          propertyLink.hidden = false;
-        });
+        propertyLink.href = brochureFileUrl(brochure.id, true);
+        propertyLink.hidden = false;
       }).catch(() => {
         propertyLink.hidden = true;
       });
@@ -167,8 +146,8 @@
     getPublishedBrochures,
     getFeaturedCompanyProfile,
     getListingBrochure,
-    signedFileUrl,
-    withDownloadName,
+    brochureFileUrl,
+    publicCoverUrl,
     incrementDownload
   };
 }());

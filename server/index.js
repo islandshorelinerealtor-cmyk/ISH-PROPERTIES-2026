@@ -104,7 +104,7 @@ const cspDirectives = {
   fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
   styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://unpkg.com'],
   scriptSrc: ["'self'", "'unsafe-inline'", 'https://static.cloudflareinsights.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://elfsightcdn.com', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://unpkg.com', 'https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com'],
-  workerSrc: ["'self'", 'blob:', 'https://cdnjs.cloudflare.com'],
+  workerSrc: ["'self'", 'blob:', 'https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net'],
   connectSrc: ["'self'", 'https://api.web3forms.com', 'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://region1.google-analytics.com', 'https://elfsight.com', 'https://*.elfsight.com', 'https://elfsightcdn.com', 'https://*.elfsightcdn.com', 'https://*.openstreetmap.org', 'https://*.zohopublic.com', 'https://*.supabase.co'],
   frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com', 'https://www.openstreetmap.org', 'https://*.elfsight.com', 'https://*.elfsightcdn.com', 'https://*.zohopublic.com', 'https://forms.zoho.com'],
   upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null

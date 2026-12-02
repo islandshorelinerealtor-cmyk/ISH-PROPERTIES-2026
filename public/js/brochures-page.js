@@ -71,21 +71,15 @@
   }
 
   function renderCard(row, fileUrl, coverUrl) {
-    const coverWidth = Number(row.cover_width);
-    const coverHeight = Number(row.cover_height);
-    const coverAspect = Number.isFinite(coverWidth) && coverWidth > 0 &&
-      Number.isFinite(coverHeight) && coverHeight > 0
-      ? `${coverWidth} / ${coverHeight}`
-      : '3 / 4';
     const cover = row.cover_path
-      ? `<img data-brochure-cover src="${escapeHtml(coverUrl)}" alt="" loading="lazy">`
+      ? `<img data-brochure-cover src="${escapeHtml(coverUrl)}" alt="${escapeHtml(row.title)} brochure cover" loading="lazy">`
       : pdfIcon;
-    const downloadUrl = window.BrochuresData.withDownloadName(fileUrl, row.file_name || `${row.slug}.pdf`);
+    const downloadUrl = window.BrochuresData.brochureFileUrl(row.id, true);
     const listing = row.listing_id ? state.listings[row.listing_id] : null;
     const description = String(row.description || '').trim();
     const meta = `PDF${row.file_size ? ` · ${sizeLabel(row.file_size)}` : ''}${row.page_count ? ` · ${escapeHtml(row.page_count)} pages` : ''}`;
     return `<article class="ish-brochure-card${row.is_featured ? ' ish-brochure-card-featured' : ''}">
-      <div class="ish-brochure-cover" style="aspect-ratio:${coverAspect}">${cover}</div>
+      <div class="ish-brochure-cover">${cover}</div>
       <div class="ish-brochure-body">
         <span class="ish-brochure-category">${escapeHtml(row.category || 'Brochure')}</span>
         <h2 class="ish-brochure-title">${escapeHtml(row.title)}</h2>
@@ -118,9 +112,9 @@
       try {
         const cards = await Promise.all(pageRows.map(async row => ({
           row,
-          fileUrl: await window.BrochuresData.signedFileUrl('brochures', row.file_path),
+          fileUrl: window.BrochuresData.brochureFileUrl(row.id),
           coverUrl: row.cover_path
-            ? await window.BrochuresData.signedFileUrl('brochure-covers', row.cover_path)
+            ? window.BrochuresData.publicCoverUrl(row.cover_path)
             : ''
         })));
         if (renderId !== renderRequestId) return;
@@ -135,7 +129,7 @@
       }
       results.querySelectorAll('[data-brochure-cover]').forEach(image => {
         image.addEventListener('error', () => {
-          image.remove();
+          image.parentElement.innerHTML = pdfIcon;
         }, { once: true });
       });
       results.setAttribute('aria-busy', 'false');

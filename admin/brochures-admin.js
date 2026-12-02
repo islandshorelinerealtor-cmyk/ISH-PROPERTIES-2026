@@ -5,8 +5,8 @@
   const COVER_TARGET_BYTES = 300 * 1024;
   const COVER_MAX_PIXELS = 3 * 1024 * 1024;
   const PAGE_SIZE = 20;
-  const PDFJS_URL = '/admin-api/pdfjs/pdf.min.mjs';
-  const PDFJS_WORKER_URL = '/admin-api/pdfjs/pdf.worker.min.mjs';
+  const PDFJS_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+  const PDFJS_WORKER_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
   const CATEGORIES = ['Company profile', 'Estate / development', 'Property', 'Citizenship programme', 'Other'];
   const $ = (selector, root = document) => root.querySelector(selector);
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -48,6 +48,16 @@
 
   function config() {
     return window.ISH_SUPABASE_CONFIG;
+  }
+
+  function normalizeStorageUrl(storageUrl) {
+    const base = new URL(config().url);
+    const url = new URL(storageUrl, base);
+    if (url.origin !== base.origin) throw new Error('Supabase returned an invalid Storage URL.');
+    const objectPath = url.pathname.match(/^\/(?:storage\/v1\/)?object\/(.+)$/);
+    if (!objectPath) throw new Error('Supabase returned an invalid Storage URL.');
+    url.pathname = `/storage/v1/object/${objectPath[1]}`;
+    return url.href;
   }
 
   function apiUrl(pathname, query) {
@@ -122,7 +132,8 @@
         (error && (error.networkError || error.name === 'TypeError') || status === 0))) {
       code = 'E-OFFLINE';
     } else if (backendCode === 'E-SESSION' || status === 401 ||
-        (status === 403 && !/row-level security|storage.*policy|permission denied/i.test(message)) ||
+        (status === 403 && resource !== 'storage' &&
+          !/row-level security|storage.*policy|permission denied/i.test(message)) ||
         /session.*(?:expired|sign in)|jwt expired/i.test(message)) {
       code = 'E-SESSION-REJECTED';
     } else if (backendCode === 'E-NOT-AUTHORIZED' || /not an admin|not authorized/i.test(message)) {
@@ -133,6 +144,10 @@
         /mime|content.?type/i.test(backendCode) ||
         /only files|valid pdf|too small|exceeds the .*file-size|choose a pdf|mime.?type|content.?type/i.test(message)) {
       code = 'E-FILE';
+    } else if (resource === 'storage' && status === 400) {
+      code = 'E-STORAGE-400';
+    } else if (resource === 'storage' && status === 403) {
+      code = 'E-STORAGE-403';
     } else if (resource === 'function' && (status === 404 || backendCode === 'PGRST202')) {
       code = 'E-FUNCTION-MISSING';
     } else if (resource === 'function' && status >= 500) {
@@ -159,9 +174,11 @@
       'E-FUNCTION-MISSING': 'The brochure upload function is missing or not deployed.',
       'E-FUNCTION': 'The brochure upload function failed. Please retry.',
       'E-BUCKET': 'The brochure storage bucket is missing or unavailable.',
+      'E-STORAGE-400': 'Supabase rejected the upload (HTTP 400). Check the Storage URL, PDF metadata, and bucket settings.',
+      'E-STORAGE-403': 'Supabase denied the upload (HTTP 403). Check your administrator session and Storage upload policy.',
       'E-POLICY': 'Your account is not allowed to use brochure storage. Check the admin storage policies.',
       'E-SCHEMA': 'The brochure database schema is missing or out of date.',
-      'E-NETWORK': 'The connection to brochure storage failed. Check the network or CORS settings and retry.',
+      'E-NETWORK': 'The browser could not reach Supabase Storage (network/CORS). Check the Storage endpoint, browser Network panel, and retry.',
       'E-SERVICE': 'The brochure could not be uploaded. Please try again.'
     };
     if (code === 'E-FILE' && (/mime|content.?type/i.test(message) || /mime|content.?type/i.test(backendCode))) {
@@ -326,9 +343,14 @@
     const options = downloadName ? { download: downloadName } : {};
     const { data, error } = await clientFor().storage.from(bucket).createSignedUrl(path, 60, options);
     if (error) throw error;
-    const url = new URL(data.signedUrl, config().url).href;
+    const url = normalizeStorageUrl(data.signedUrl);
     state.signedUrlCache.set(cacheKey, { url, expiresAt: Date.now() + 60 * 1000 });
     return url;
+  }
+
+  function publicCoverUrl(path) {
+    return new URL(`/storage/v1/object/public/brochure-covers/${String(path || '')
+      .split('/').map(encodeURIComponent).join('/')}`, config().url).href;
   }
 
   function confirmAction(message, confirmText = 'Delete') {
@@ -524,7 +546,7 @@
         const { data, error } = await clientFor().storage.from('brochures')
           .createSignedUploadUrl(path, { upsert: false });
         if (error) throw error;
-        const signedUrl = new URL(data.signedUrl, config().url).href;
+        const signedUrl = normalizeStorageUrl(data.signedUrl);
         await uploadWithXhr(signedUrl, 'PUT', file, {
           apikey: config().anonKey,
           Authorization: `Bearer ${state.session.access_token}`,
@@ -671,7 +693,7 @@
       page = await documentProxy.getPage(1);
       const baseViewport = page.getViewport({ scale: 1 });
       const scale = Math.min(
-        900 / baseViewport.width,
+        800 / baseViewport.width,
         Math.sqrt(COVER_MAX_PIXELS / (baseViewport.width * baseViewport.height))
       );
       const viewport = page.getViewport({ scale });
@@ -869,7 +891,7 @@
     try {
       signedRows = await Promise.all(pageRows.map(async row => ({
         row,
-        coverUrl: row.cover_path ? await signedStorageUrl('brochure-covers', row.cover_path) : null
+        coverUrl: row.cover_path ? publicCoverUrl(row.cover_path) : null
       })));
     } catch (error) {
       if (isCurrentView(token) && renderId === state.renderRequestId && body.isConnected) {
@@ -1362,7 +1384,7 @@
       const { data, error } = await clientFor().storage.from('brochures')
         .createSignedUrl(original.file_path, 60);
       if (error) throw new Error('The current PDF could not be opened to regenerate its cover.');
-      const response = await fetch(new URL(data.signedUrl, config().url), { cache: 'no-store' });
+      const response = await fetch(normalizeStorageUrl(data.signedUrl), { cache: 'no-store' });
       if (!response.ok) throw new Error('The current PDF could not be downloaded to regenerate its cover.');
       const blob = await response.blob();
       if (blob.type !== 'application/pdf' || blob.size > 25 * 1024 * 1024) {
@@ -1428,11 +1450,7 @@
     });
     if (initialPdf) void generateSelectedCover(initialPdf);
     else if (original?.cover_path) {
-      signedStorageUrl('brochure-covers', original.cover_path).then(url => {
-        if (form.isConnected) showPreview(url, original.cover_width, original.cover_height, 'Current brochure cover');
-      }).catch(() => {
-        if (form.isConnected) showPreview('', 0, 0);
-      });
+      showPreview(publicCoverUrl(original.cover_path), original.cover_width, original.cover_height, 'Current brochure cover');
     } else {
       showPreview('', 0, 0);
     }
@@ -1622,75 +1640,82 @@
   }
 
   async function backfillMissingCovers(token = state.viewToken) {
-    const selected = state.rows.filter(row => state.selected.has(row.id));
-    if (!selected.length) throw new Error('Select at least one brochure first.');
+    if (state.coverBackfillRunning) return;
+    const missingCovers = state.rows.filter(row => !row.cover_path);
     const progress = $('#brochure-cover-backfill-progress');
+    if (!missingCovers.length) {
+      if (progress) progress.textContent = 'All brochures already have covers.';
+      return;
+    }
+    state.coverBackfillRunning = true;
+    const button = $('[data-action="generate-missing-covers"]');
+    if (button) button.disabled = true;
     let completed = 0;
     let failed = 0;
-    if (progress) progress.textContent = `Preparing covers for ${selected.length} selected brochure(s)…`;
-    for (let index = 0; index < selected.length; index += 1) {
-      const row = selected[index];
-      if (!isCurrentView(token)) return;
-      if (progress) progress.textContent = `Processing ${index + 1} of ${selected.length}: ${row.title}`;
-      if (row.cover_path) {
-        completed += 1;
-        if (progress) progress.textContent += `\n${row.title}: skipped (already has a cover).`;
-        continue;
-      }
-      let coverPath = null;
-      try {
-        const { data, error } = await clientFor().storage.from('brochures')
-          .createSignedUrl(row.file_path, 60);
-        if (error) throw error;
-        const response = await fetch(new URL(data.signedUrl, config().url), { cache: 'no-store' });
-        if (!response.ok) throw new Error('The PDF could not be downloaded for cover generation.');
-        const pdfBlob = await response.blob();
-        if (pdfBlob.type !== 'application/pdf' || pdfBlob.size > 25 * 1024 * 1024) {
-          throw new Error('The stored PDF is not a valid brochure file.');
-        }
-        const generated = await createCover(new File(
-          [pdfBlob], sanitizeFileName(row.file_name || 'brochure.pdf'), { type: 'application/pdf' }
-        ));
-        coverPath = await uploadCover(generated);
-        const updated = await rest('/rest/v1/brochures', {
-          method: 'PATCH',
-          query: new URLSearchParams({ id: `eq.${row.id}`, cover_path: 'is.null' }),
-          body: {
-            cover_path: coverPath,
-            page_count: generated.pageCount,
-            cover_width: generated.width,
-            cover_height: generated.height
-          },
-          headers: { Prefer: 'return=representation' }
-        });
-        if (!Array.isArray(updated) || !updated.length) {
-          throw new Error('A cover was added by another administrator; this item was skipped.');
-        }
-        row.cover_path = coverPath;
-        row.page_count = generated.pageCount;
-        row.cover_width = generated.width;
-        row.cover_height = generated.height;
-        completed += 1;
-        if (progress) progress.textContent += `\n${row.title}: cover generated.`;
-      } catch (error) {
-        failed += 1;
-        let cleanupWarning = '';
-        if (coverPath) {
-          try { await removeObjects('brochure-covers', [coverPath]); } catch {
-            cleanupWarning = ' The unused cover file could not be removed.';
-          }
-        }
+    const outcomes = [];
+    try {
+      if (progress) progress.textContent = `Preparing covers for ${missingCovers.length} brochure(s)…`;
+      for (let index = 0; index < missingCovers.length; index += 1) {
+        const row = missingCovers[index];
+        if (!isCurrentView(token)) return;
         if (progress) {
-          progress.textContent += `\n${row.title}: failed — ${coverFailureReason(error)}${cleanupWarning}`;
+          progress.textContent = `Processing ${index + 1} of ${missingCovers.length}: ${row.title}` +
+            (outcomes.length ? `\n${outcomes.join('\n')}` : '');
+        }
+        let coverPath = null;
+        try {
+          const { data, error } = await clientFor().storage.from('brochures')
+            .createSignedUrl(row.file_path, 60);
+          if (error) throw error;
+          const response = await fetch(normalizeStorageUrl(data.signedUrl), { cache: 'no-store' });
+          if (!response.ok) throw new Error('The PDF could not be downloaded for cover generation.');
+          const pdfBlob = await response.blob();
+          if (pdfBlob.type !== 'application/pdf' || pdfBlob.size > 25 * 1024 * 1024) {
+            throw new Error('The stored PDF is not a valid brochure file.');
+          }
+          const generated = await createCover(new File(
+            [pdfBlob], sanitizeFileName(row.file_name || 'brochure.pdf'), { type: 'application/pdf' }
+          ));
+          coverPath = await uploadCover(generated);
+          const updated = await rest('/rest/v1/brochures', {
+            method: 'PATCH',
+            query: new URLSearchParams({ id: `eq.${row.id}`, cover_path: 'is.null' }),
+            body: {
+              cover_path: coverPath,
+              page_count: generated.pageCount,
+              cover_width: generated.width,
+              cover_height: generated.height
+            },
+            headers: { Prefer: 'return=representation' }
+          });
+          if (!Array.isArray(updated) || !updated.length) {
+            throw new Error('A cover was added by another administrator; this item was skipped.');
+          }
+          row.cover_path = coverPath;
+          row.page_count = generated.pageCount;
+          row.cover_width = generated.width;
+          row.cover_height = generated.height;
+          completed += 1;
+          outcomes.push(`${row.title}: cover generated.`);
+        } catch (error) {
+          failed += 1;
+          let cleanupWarning = '';
+          if (coverPath) {
+            try { await removeObjects('brochure-covers', [coverPath]); } catch {
+              cleanupWarning = ' The unused cover file could not be removed.';
+            }
+          }
+          outcomes.push(`${row.title}: failed — ${coverFailureReason(error)}${cleanupWarning}`);
         }
       }
-    }
-    if (!isCurrentView(token)) return;
-    state.selected.clear();
-    void renderRows(token);
-    if (progress) {
-      progress.textContent = `${completed} completed or skipped, ${failed} failed.` + progress.textContent
-        .split('\n').slice(1).map(line => `\n${line}`).join('');
+      if (!isCurrentView(token)) return;
+      void renderRows(token);
+      if (progress) {
+        progress.textContent = `${completed} completed, ${failed} failed.\n${outcomes.join('\n')}`;
+      }
+    } finally {
+      state.coverBackfillRunning = false;
+      if (button?.isConnected) button.disabled = false;
     }
   }
 
@@ -1929,7 +1954,7 @@
       <label>Category<select id="brochure-category"><option value="all">All categories</option>${categoryOptions()}</select></label>
       <label>Sort<select id="brochure-sort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="title">Title</option><option value="order">Sort order</option></select></label></div>
       <div class="toolbar"><label>Bulk category<select id="brochure-bulk-category"><option value="">Set category…</option>${categoryOptions()}</select></label>
-      <div class="button-row"><button class="button button-outline" type="button" data-action="generate-missing-covers">Generate missing covers</button><button class="button button-outline" type="button" data-action="bulk-publish">Publish selected</button><button class="button button-outline" type="button" data-action="bulk-unpublish">Unpublish selected</button><button class="button button-outline" type="button" data-action="bulk-category">Set category</button><button class="button button-danger" type="button" data-action="bulk-delete">Delete selected</button></div>
+      <div class="button-row"><button class="button button-outline" type="button" data-action="generate-missing-covers">Regenerate missing covers</button><button class="button button-outline" type="button" data-action="bulk-publish">Publish selected</button><button class="button button-outline" type="button" data-action="bulk-unpublish">Unpublish selected</button><button class="button button-outline" type="button" data-action="bulk-category">Set category</button><button class="button button-danger" type="button" data-action="bulk-delete">Delete selected</button></div>
       <p id="brochure-cover-backfill-progress" class="muted" role="status" aria-live="polite"></p></div>
       <div class="table-wrap"><table class="listing-admin-table brochure-admin-table"><thead><tr><th><input type="checkbox" aria-label="Select visible brochures" data-select-all></th><th>Cover and title</th><th>Category</th><th>Linked property</th><th>Size</th><th>Pages</th><th>Status</th><th>Downloads</th><th>Date</th><th>Actions</th></tr></thead><tbody id="brochure-admin-rows"></tbody></table></div>
       <div id="brochure-pagination" class="listing-pages"></div></section>`;

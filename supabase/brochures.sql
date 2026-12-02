@@ -23,6 +23,7 @@ create table if not exists public.brochures (
 );
 
 alter table public.brochures
+  add column if not exists cover_path text,
   add column if not exists cover_width integer,
   add column if not exists cover_height integer;
 
@@ -221,7 +222,7 @@ set public = excluded.public,
     allowed_mime_types = excluded.allowed_mime_types;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('brochure-covers', 'brochure-covers', false, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
+values ('brochure-covers', 'brochure-covers', true, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do update
 set public = excluded.public,
     file_size_limit = excluded.file_size_limit,
@@ -242,17 +243,6 @@ using (
 );
 
 drop policy if exists brochures_covers_published_read on storage.objects;
-create policy brochures_covers_published_read
-on storage.objects for select
-to anon, authenticated
-using (
-  bucket_id = 'brochure-covers'
-  and exists (
-    select 1 from public.brochures
-    where public.brochures.cover_path = storage.objects.name
-      and public.brochures.status = 'published'
-  )
-);
 
 drop policy if exists brochures_storage_admin_read on storage.objects;
 create policy brochures_storage_admin_read

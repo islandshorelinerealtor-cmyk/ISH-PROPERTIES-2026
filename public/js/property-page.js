@@ -27,10 +27,8 @@
       if (brochureLink && item.id && window.BrochuresData) {
         window.BrochuresData.getListingBrochure(item.id).then(brochure => {
           if (!brochure) return;
-          return window.BrochuresData.signedFileUrl('brochures', brochure.file_path).then(url => {
-            brochureLink.href = window.BrochuresData.withDownloadName(url, brochure.file_name);
-            brochureLink.hidden = false;
-          });
+          brochureLink.href = window.BrochuresData.brochureFileUrl(brochure.id, true);
+          brochureLink.hidden = false;
         }).catch(() => {
           brochureLink.hidden = true;
         });
