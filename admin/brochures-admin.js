@@ -95,13 +95,54 @@
   }
 
   function safeDiagnosticMessage(error) {
-    return String(error && error.message || 'Request failed')
+    return String(typeof error === 'string' ? error : error && error.message || 'Request failed')
       .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
       .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
       .replace(/\b(?:sb_(?:publishable|secret)_|sk_live_)[A-Za-z0-9_-]+\b/gi, '[redacted]')
       .replace(/([?&](?:token|apikey|key|cookie|signature)=)[^&\s]+/gi, '$1[redacted]')
       .replace(/\b(access[_ -]?token|refresh[_ -]?token|api[_ -]?key|cookie|secret|password)\s*[:=]\s*["']?[^"',;\s]+/gi, '$1=[redacted]')
       .replace(/https?:\/\/[^\s"'<>]+/gi, '[redacted URL]');
+  }
+
+  function safeDiagnosticUrl(value) {
+    if (!value) return '';
+    try {
+      const url = new URL(String(value), config().url);
+      if (!['http:', 'https:'].includes(url.protocol)) return '';
+      url.username = '';
+      url.password = '';
+      url.hash = '';
+      for (const [key] of url.searchParams) {
+        if (/token|key|signature|auth|cookie|secret|password/i.test(key)) {
+          url.searchParams.set(key, '[redacted]');
+        }
+      }
+      return url.href;
+    } catch {
+      return '';
+    }
+  }
+
+  function uploadRequestUrl(error, context) {
+    const request = error?.originalRequest || error?.request;
+    const response = error?.originalResponse || error?.response;
+    let value = context.requestUrl || error?.requestUrl || error?.url;
+    try { value = value || request?.getURL?.() || request?.url; } catch {}
+    try {
+      const underlying = request?.getUnderlyingObject?.() || response?.getUnderlyingObject?.();
+      value = value || underlying?.responseURL || underlying?.url;
+    } catch {}
+    try { value = value || response?.url; } catch {}
+    return safeDiagnosticUrl(value);
+  }
+
+  function uploadFailureKind(error, status, message) {
+    if (Number.isFinite(status) && status > 0) return 'http';
+    if (/content security policy|connect-src|blocked by csp|refused to connect/i.test(message)) return 'csp';
+    if (/cors|cross-origin/i.test(message)) return 'cors';
+    if (error?.networkError || error?.name === 'TypeError' ||
+        /failed to fetch|network|load failed/i.test(message)) return 'network-cors-csp';
+    return 'unknown';
   }
 
   function uploadResponseDetails(error) {
@@ -115,7 +156,10 @@
       status: Number(error && (error.status || error.statusCode) || response?.getStatus?.()),
       code: String(error && (error.backendCode || error.code) || body?.code || '')
         .replace(/[^a-z0-9_.-]/gi, '').slice(0, 80),
-      message: String(body?.message || body?.error_description || body?.error || error?.message || 'Request failed')
+      message: String(
+        body?.message || body?.error_description || body?.error ||
+        (typeof body === 'string' && body) || error?.message || 'Request failed'
+      )
     };
   }
 
@@ -181,10 +225,10 @@
       'E-NETWORK': 'The browser could not reach Supabase Storage (network/CORS). Check the Storage endpoint, browser Network panel, and retry.',
       'E-SERVICE': 'The brochure could not be uploaded. Please try again.'
     };
-    if (code === 'E-FILE' && (/mime|content.?type/i.test(message) || /mime|content.?type/i.test(backendCode))) {
-      message = 'Choose a PDF file with the application/pdf content type.';
-    } else if (code === 'E-FILE' && /size|large|limit|payload/i.test(message)) {
+    if (status === 413 || (code === 'E-FILE' && /size|large|limit|payload/i.test(message))) {
       message = 'The PDF is too large. The maximum brochure size is 25 MiB.';
+    } else if (code === 'E-FILE' && (/mime|content.?type/i.test(message) || /mime|content.?type/i.test(backendCode))) {
+      message = 'Choose a PDF file with the application/pdf content type.';
     } else if (code === 'E-SERVICE' && status > 0) {
       message = `The brochure upload was rejected (HTTP ${status}${backendCode ? `, ${backendCode}` : ''}): ${message}`;
     } else {
@@ -199,12 +243,17 @@
       backendCode,
       message
     };
-    console.error(`[${code}]`, {
+    const failureKind = uploadFailureKind(error, status, response.message);
+    console.error(`[${code}] ${JSON.stringify({
       status: details.status,
-      code: details.backendCode,
-      name: String(error?.name || 'Error'),
-      message: safeDiagnosticMessage(response.message)
-    });
+      backendCode: response.code,
+      url: uploadRequestUrl(error, context),
+      errorName: String(error?.name || 'Error'),
+      errorMessage: safeDiagnosticMessage(response.message),
+      failureKind,
+      looksLikeCorsOrCspBlock: failureKind === 'cors' || failureKind === 'csp' ||
+        failureKind === 'network-cors-csp'
+    })}`);
     return details;
   }
 
@@ -447,6 +496,10 @@
             pausedOffline = true;
             return;
           }
+          error.requestUrl = error.requestUrl ||
+            error.originalRequest?.getURL?.() ||
+            upload.url ||
+            resumableEndpoint();
           finish(error);
         },
         onSuccess: () => finish(null, path)
@@ -527,6 +580,7 @@
       xhr.onerror = () => {
         const error = new Error('The upload connection failed. Check your connection and retry.');
         error.networkError = true;
+        error.requestUrl = xhr.responseURL || url;
         reject(error);
       };
       xhr.onabort = () => reject(abortError());
@@ -543,10 +597,30 @@
     const retryDelays = [1000, 2000, 4000, 8000];
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const { data, error } = await clientFor().storage.from('brochures')
-          .createSignedUploadUrl(path, { upsert: false });
-        if (error) throw error;
-        const signedUrl = normalizeStorageUrl(data.signedUrl);
+        const signedUploadRequestUrl = new URL(
+          `/storage/v1/object/upload/sign/brochures/${path.split('/').map(encodeURIComponent).join('/')}`,
+          config().url
+        ).href;
+        let signedUpload;
+        try {
+          signedUpload = await clientFor().storage.from('brochures')
+            .createSignedUploadUrl(path, { upsert: false });
+        } catch (error) {
+          error.requestUrl = error.requestUrl || signedUploadRequestUrl;
+          throw error;
+        }
+        const { data, error } = signedUpload;
+        if (error) {
+          error.requestUrl = error.requestUrl || signedUploadRequestUrl;
+          throw error;
+        }
+        let signedUrl;
+        try {
+          signedUrl = normalizeStorageUrl(data.signedUrl);
+        } catch (error) {
+          error.requestUrl = data.signedUrl || signedUploadRequestUrl;
+          throw error;
+        }
         await uploadWithXhr(signedUrl, 'PUT', file, {
           apikey: config().anonKey,
           Authorization: `Bearer ${state.session.access_token}`,

@@ -7,6 +7,12 @@ const { JSDOM } = require('jsdom');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const diagnosticFrom = args => {
+  const message = String(args[0] || '');
+  const separator = message.indexOf('] ');
+  if (separator < 0) return {};
+  try { return JSON.parse(message.slice(separator + 2)); } catch { return {}; }
+};
 
 async function waitFor(check, description) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -134,7 +140,7 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
             };
           },
           async createSignedUploadUrl(filePath) {
-            return { data: { signedUrl: `/object/upload/sign/${filePath}?token=test-token` }, error: null };
+            return { data: { signedUrl: `/object/upload/sign/${bucket}/${filePath}?token=test-token` }, error: null };
           },
           async info() {
             return { data: { size: uploadedFile.size, mimetype: 'application/pdf' }, error: null };
@@ -169,7 +175,17 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
         }
         const response = tusResponses.shift();
         if (response) {
-          const error = new Error('TUS request failed');
+          const error = response.network
+            ? new TypeError(response.message)
+            : new Error('TUS request failed');
+          error.originalRequest = {
+            getURL: () => response.url ||
+              'https://demo.storage.supabase.co/storage/v1/upload/resumable?token=diagnostic-test-fixture'
+          };
+          if (response.network) {
+            window.setTimeout(() => this.options.onError(error), 0);
+            return;
+          }
           error.originalResponse = {
             getStatus: () => response.status,
             getBody: () => JSON.stringify({ code: response.code, message: response.message })
@@ -334,7 +350,13 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     assert.match(window.document.querySelector('#notice').textContent, /application\/pdf/, JSON.stringify(loggedErrors));
     assert.equal(createForm.elements.title.value, 'End-to-end upload');
     assert.equal(createForm.elements.description.value, 'Description stays after an upload error.');
-    assert.ok(loggedErrors.some(args => args[1]?.status === 400 && args[1]?.code === 'InvalidMimeType'));
+    const mimeDiagnostic = loggedErrors.map(diagnosticFrom)
+      .find(diagnostic => diagnostic.status === 400 && diagnostic.backendCode === 'InvalidMimeType');
+    assert.ok(mimeDiagnostic);
+    assert.equal(mimeDiagnostic.failureKind, 'http');
+    assert.equal(new URL(mimeDiagnostic.url).searchParams.get('token'), '[redacted]');
+    assert.equal(mimeDiagnostic.errorName, 'Error');
+    assert.match(mimeDiagnostic.errorMessage, /Unsupported content type/);
 
     tusResponses.push({
       status: 400,
@@ -344,7 +366,8 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, '400 storage URL handling');
     assert.match(window.document.querySelector('#notice').textContent, /HTTP 400.*Storage URL/);
-    assert.ok(loggedErrors.some(args => args[1]?.status === 400 && args[1]?.code === 'InvalidKey'));
+    assert.ok(loggedErrors.map(diagnosticFrom)
+      .some(diagnostic => diagnostic.status === 400 && diagnostic.backendCode === 'InvalidKey'));
 
     tusResponses.push({
       status: 403,
@@ -354,7 +377,30 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, '403 upload policy handling');
     assert.match(window.document.querySelector('#notice').textContent, /HTTP 403.*Storage upload policy/);
-    assert.ok(loggedErrors.some(args => args[1]?.status === 403 && args[1]?.code === 'AccessDenied'));
+    assert.ok(loggedErrors.map(diagnosticFrom)
+      .some(diagnostic => diagnostic.status === 403 && diagnostic.backendCode === 'AccessDenied'));
+
+    tusResponses.push({
+      status: 413,
+      code: 'PayloadTooLarge',
+      message: 'Request rejected.'
+    });
+    createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, '413 upload size handling');
+    assert.match(window.document.querySelector('#notice').textContent, /too large.*25 MiB/i);
+
+    tusResponses.push({
+      network: true,
+      message: 'Failed to fetch',
+      url: 'https://demo.storage.supabase.co/storage/v1/upload/resumable?token=diagnostic-test-fixture'
+    });
+    createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, 'network/CORS diagnostics');
+    assert.match(window.document.querySelector('#notice').textContent, /network\/CORS/);
+    const networkDiagnostic = loggedErrors.map(diagnosticFrom)
+      .find(diagnostic => diagnostic.failureKind === 'network-cors-csp');
+    assert.equal(networkDiagnostic.looksLikeCorsOrCspBlock, true);
+    assert.equal(new URL(networkDiagnostic.url).searchParams.get('token'), '[redacted]');
 
     tusResponses.push({ status: 409, code: 'Duplicate', message: 'The object already exists.' });
     createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
@@ -493,7 +539,8 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
     const fallbackUrl = new URL(signedUploadUrls[0]);
     assert.equal(fallbackRecord.file_size, 5 * 1024 * 1024);
     assert.match(fallbackRecord.file_path, /^[a-z0-9-]+\.pdf$/i);
-    assert.equal(fallbackUrl.pathname, `/storage/v1/object/upload/sign/${fallbackRecord.file_path}`);
+    assert.equal(fallbackUrl.pathname,
+      `/storage/v1/object/upload/sign/brochures/${fallbackRecord.file_path}`);
     assert.equal(fallbackRecord.file_name, 'AYKON CITY TOWER B compressed.pdf');
   } finally {
     window.close();
