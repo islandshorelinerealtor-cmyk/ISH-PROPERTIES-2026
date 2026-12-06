@@ -8,10 +8,10 @@
 - Confirmation needed: confirm that `Island Shoreline Property Ltd` is the currently registered legal name. Until confirmed, it is used only for legal/copyright text and in `legalName` JSON-LD.
 - Privacy and terms pages retain the legal-name wording and copyright text. Public display copy uses the display brand name.
 
-## LinkedIn and Elfsight
+## LinkedIn, Common Ninja and Elfsight
 
-- Elfsight LinkedIn feed and Elfsight platform.js load only after marketing consent or an explicit `Load feed` action.
-- LinkedIn and Elfsight are third-party providers. Confirm the exact cookie names, lifetimes, processing locations, and whether the Elfsight widget's free-plan view-limit behavior matches the failure-state implementation.
+- Common Ninja's LinkedIn component and SDK load only after marketing consent or an explicit `Load feed` action.
+- LinkedIn, Common Ninja and Elfsight are third-party providers. Confirm the exact cookie names, lifetimes and processing locations.
 - The Elfsight widget and LinkedIn profile require a live-browser cookie and console check to confirm all domains, image hosts, and blocked requests.
 
 ## Google locator and maps

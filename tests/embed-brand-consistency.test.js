@@ -12,7 +12,8 @@ test('LinkedIn and Google locator embeds are consent-gated and scoped', () => {
   const css = fs.readFileSync(path.join(root, 'public', 'css', 'site-enhancements.css'), 'utf8');
   const headers = fs.readFileSync(path.join(root, 'scripts', 'build-static-site.js'), 'utf8');
 
-  assert.match(features, /elfsight-app-6f6bd955-ce48-429e-9c9d-b1bd6193b8f3/);
+  assert.match(features, /commonninja_component pid-e9c18872-f74c-41a0-942d-3790a9d9c3e4/);
+  assert.match(features, /https:\/\/cdn\.commoninja\.com\/sdk\/latest\/commonninja\.js/);
   assert.match(server, /Latest from LinkedIn/);
   assert.match(features, /loadLinkedInFeed/);
   assert.match(features, /8000/);

@@ -6,6 +6,7 @@
   const config = window.ISH_SITE_CONFIG;
   let activeChoice = null;
   let elfsightPlatformPromise = null;
+  let commonNinjaPlatformPromise = null;
   const heroSocial = document.querySelector('.ish-hero-social');
   const heroSocialRail = heroSocial && heroSocial.closest('.ish-hero-social-rail');
   const homeHero = heroSocialRail && heroSocialRail.closest('.ish-home-hero');
@@ -181,12 +182,41 @@
     });
   }
 
+  function loadCommonNinjaPlatform() {
+    if (commonNinjaPlatformPromise) return commonNinjaPlatformPromise;
+    const existing = document.querySelector('script[src="https://cdn.commoninja.com/sdk/latest/commonninja.js"]');
+    if (existing) {
+      commonNinjaPlatformPromise = existing.dataset.loaded === 'true'
+        ? Promise.resolve()
+        : new Promise(function (resolve, reject) {
+          existing.addEventListener('load', function () {
+            existing.dataset.loaded = 'true';
+            resolve();
+          }, { once: true });
+          existing.addEventListener('error', reject, { once: true });
+        });
+      return commonNinjaPlatformPromise;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://cdn.commoninja.com/sdk/latest/commonninja.js';
+    script.defer = true;
+    script.dataset.ishCommonNinja = 'true';
+    commonNinjaPlatformPromise = new Promise(function (resolve, reject) {
+      script.addEventListener('load', function () {
+        script.dataset.loaded = 'true';
+        resolve();
+      }, { once: true });
+      script.addEventListener('error', reject, { once: true });
+    });
+    document.head.appendChild(script);
+    return commonNinjaPlatformPromise;
+  }
+
   function loadLinkedInFeed() {
     const widget = document.querySelector('[data-li-feed-widget]');
     if (!widget || widget.dataset.loaded === 'true' || widget.dataset.failed === 'true') return;
     const app = document.createElement('div');
-    app.className = 'elfsight-app-6f6bd955-ce48-429e-9c9d-b1bd6193b8f3';
-    app.setAttribute('data-elfsight-app-lazy', '');
+    app.className = 'commonninja_component pid-e9c18872-f74c-41a0-942d-3790a9d9c3e4';
     widget.replaceChildren(app);
     widget.hidden = false;
     widget.dataset.loaded = 'true';
@@ -199,10 +229,11 @@
       widget.dispatchEvent(new CustomEvent('ish-widget-hidden'));
     };
     const getRenderedNode = function () {
-      return app.querySelector('iframe, .eapps-widget, [class*="eapps-widget"], [class*="EappsWidget"]');
-    };
-    const getAppId = function () {
-      return app.className.match(/elfsight-app-([a-z0-9-]+)/i)?.[1] || '';
+      if (app.shadowRoot) {
+        const shadowNode = app.shadowRoot.querySelector('iframe, [class*="commoninja"], [data-commoninja], [class*="cn-"], .plugin-wrapper');
+        if (shadowNode) return shadowNode;
+      }
+      return app.querySelector('iframe, [class*="commoninja"], [data-commoninja], [class*="cn-"], .plugin-wrapper');
     };
     const observer = new MutationObserver(function () {
       const renderedNode = getRenderedNode();
@@ -215,6 +246,7 @@
       if (/monthly view limit|view limit|widget is off|free plan|temporarily unavailable/i.test(text)) hideWidget();
     });
     observer.observe(app, { childList: true, subtree: true });
+    observer.observe(widget, { childList: true, subtree: true });
     const timeout = window.setTimeout(function () {
       if (!rendered && !getRenderedNode()) hideWidget();
     }, 8000);
@@ -231,26 +263,11 @@
       window.clearInterval(healthCheck);
     };
     widget.addEventListener('ish-widget-hidden', stopChecks, { once: true });
-    loadElfsightPlatform().catch(function (error) {
+    loadCommonNinjaPlatform().catch(function (error) {
       window.clearTimeout(timeout);
       stopChecks();
       hideWidget();
-      console.error('LinkedIn feed could not be loaded.', error);
-    });
-    loadElfsightPlatform().then(function () {
-      window.setTimeout(function () {
-        try {
-          const platform = window.eapps && window.eapps.platform;
-          if (platform && typeof platform.observe === 'function') platform.observe(app);
-          if (platform && typeof platform.requireWidget === 'function') {
-            const appId = getAppId();
-            if (appId) platform.requireWidget(appId);
-          }
-          if (platform && typeof platform.initialize === 'function') platform.initialize();
-        } catch (error) {
-          console.error('LinkedIn feed could not initialize.', error);
-        }
-      }, 100);
+      console.error('Common Ninja feed could not be loaded.', error);
     }).catch(function () {});
   }
 

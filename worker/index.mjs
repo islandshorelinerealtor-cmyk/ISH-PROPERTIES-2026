@@ -550,6 +550,13 @@ async function rewriteRequestOrigin(response, request, pathname, env) {
     headers.set('Content-Security-Policy-Report-Only',
       PUBLIC_CSP.replace("frame-src 'self'", "frame-src 'self' https://storage.googleapis.com"));
   }
+  if (pathname === '/blog/' || pathname === '/blog.html' || pathname === '/news-grid.html') {
+    headers.set('Content-Security-Policy-Report-Only',
+      PUBLIC_CSP
+        .replace("script-src 'self'", "script-src 'self' https://cdn.commoninja.com")
+        .replace("connect-src 'self'", "connect-src 'self' https://cdn.commoninja.com https://*.commoninja.com")
+        .replace("frame-src 'self'", "frame-src 'self' https://cdn.commoninja.com https://*.commoninja.com"));
+  }
   return new Response(body, {
     status: response.status,
     statusText: response.statusText,
