@@ -16,6 +16,8 @@ test('LinkedIn and Google locator embeds are consent-gated and scoped', () => {
   assert.match(server, /Latest from LinkedIn/);
   assert.match(features, /loadLinkedInFeed/);
   assert.match(features, /8000/);
+  assert.match(features, /30000/);
+  assert.match(features, /ish-widget-hidden/);
   assert.match(features, /loadLocatorMap/);
   assert.match(contact, /storage\.googleapis\.com\/maps-solutions-2cvj9f0szs\/locator-plus\/gaox\/locator-plus\.html/);
   assert.doesNotMatch(contact, /<iframe[^>]*src="https:\/\/storage\.googleapis\.com/);

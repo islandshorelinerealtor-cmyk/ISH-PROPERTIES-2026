@@ -191,26 +191,67 @@
     widget.hidden = false;
     widget.dataset.loaded = 'true';
     let rendered = false;
+    let lastRenderedAt = 0;
+    const hideWidget = function () {
+      if (widget.hidden) return;
+      widget.hidden = true;
+      widget.dataset.failed = 'true';
+      widget.dispatchEvent(new CustomEvent('ish-widget-hidden'));
+    };
+    const getRenderedNode = function () {
+      return app.querySelector('iframe, .eapps-widget, [class*="eapps-widget"], [class*="EappsWidget"]');
+    };
+    const getAppId = function () {
+      return app.className.match(/elfsight-app-([a-z0-9-]+)/i)?.[1] || '';
+    };
     const observer = new MutationObserver(function () {
-      if (!app.querySelector('iframe, .eapps-widget, [class*="eapps-widget"]')) return;
-      rendered = true;
-      observer.disconnect();
+      const renderedNode = getRenderedNode();
+      if (renderedNode) {
+        rendered = true;
+        lastRenderedAt = Date.now();
+        return;
+      }
+      const text = app.textContent || '';
+      if (/monthly view limit|view limit|widget is off|free plan|temporarily unavailable/i.test(text)) hideWidget();
     });
     observer.observe(app, { childList: true, subtree: true });
     const timeout = window.setTimeout(function () {
-      observer.disconnect();
-      if (!rendered && !app.querySelector('iframe, .eapps-widget, [class*="eapps-widget"]')) {
-        widget.hidden = true;
-        widget.dataset.failed = 'true';
-      }
+      if (!rendered && !getRenderedNode()) hideWidget();
     }, 8000);
+    const healthCheck = window.setInterval(function () {
+      if (!rendered) return;
+      if (getRenderedNode()) {
+        lastRenderedAt = Date.now();
+        return;
+      }
+      if (lastRenderedAt && Date.now() - lastRenderedAt >= 30000) hideWidget();
+    }, 1000);
+    const stopChecks = function () {
+      observer.disconnect();
+      window.clearInterval(healthCheck);
+    };
+    widget.addEventListener('ish-widget-hidden', stopChecks, { once: true });
     loadElfsightPlatform().catch(function (error) {
       window.clearTimeout(timeout);
-      observer.disconnect();
-      widget.hidden = true;
-      widget.dataset.failed = 'true';
+      stopChecks();
+      hideWidget();
       console.error('LinkedIn feed could not be loaded.', error);
     });
+    loadElfsightPlatform().then(function () {
+      window.setTimeout(function () {
+        try {
+          const platform = window.eapps && window.eapps.platform;
+          if (platform && typeof platform.observe === 'function') platform.observe(app);
+          if (platform && typeof platform.requireWidget === 'function') {
+            const appId = getAppId();
+            if (appId) platform.requireWidget(appId);
+          }
+          if (platform && typeof platform.initialize === 'function') platform.initialize();
+        } catch (error) {
+          console.error('LinkedIn feed could not initialize.', error);
+        }
+      }, 100);
+    }).catch(function () {});
   }
 
   function loadLocatorMap() {
