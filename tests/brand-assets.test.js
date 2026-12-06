@@ -41,7 +41,7 @@ test('generated icon and share assets meet the published image requirements', as
   assert.deepEqual(icoSizes.sort((a, b) => a - b), [16, 32, 48]);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(publicDirectory, 'site.webmanifest'), 'utf8'));
-  assert.equal(manifest.name, 'ISH Properties');
+  assert.equal(manifest.name, 'Island Shoreline Ltd');
   assert.equal(manifest.short_name, 'ISH');
   assert.equal(manifest.start_url, '/');
   assert.equal(manifest.display, 'browser');

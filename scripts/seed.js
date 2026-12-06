@@ -7,6 +7,7 @@ const { cleanHtml, slugify } = require('../server/security');
 const root = path.resolve(__dirname, '..');
 const listings = JSON.parse(fs.readFileSync(path.join(root, 'listings.json'), 'utf8'));
 const posts = JSON.parse(fs.readFileSync(path.join(root, 'posts.json'), 'utf8'));
+const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
 
 function importContent(kind, records, map) {
   const count = db.prepare('SELECT COUNT(*) AS count FROM content WHERE kind=?').get(kind).count;
@@ -49,15 +50,15 @@ async function main() {
     return {
       slug, status: 'Published',
       payload: {
-        ...item, slug, body: cleanHtml(`<p>${item.body}</p>`), publishAt: null,
+        ...item, author: siteConfig.brand.name, slug, body: cleanHtml(`<p>${item.body}</p>`), publishAt: null,
         featuredImage: '', tags: [], seoTitle: item.title, seoDescription: item.excerpt
       }
     };
   });
 
   saveDefaultSection('settings', {
-    companyName: 'Island Shoreline Property Ltd',
-    brandName: 'ISH Properties - Island Shoreline',
+    companyName: siteConfig.brand.name,
+    brandName: siteConfig.brand.name,
     tagline: 'Fastest Growing Real Estate Brand in Nigeria',
     address: '97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos',
     phone: '0909 171 7821',
@@ -69,8 +70,8 @@ async function main() {
     favicon: '/images/favicon.png',
     brochure: '',
     mapEmbed: 'https://maps.google.com/maps?width=100%25&height=600&hl=en&q=97%20Adeola%20Odeku%20St,%20Eti-Osa,%20Lagos%20106104,%20Lagos&t=&z=14&ie=UTF8&iwloc=B&output=embed',
-    footerText: 'Island Shoreline Property Ltd',
-    copyright: '© Copyright 2026 by Island Shoreline Property Ltd',
+    footerText: siteConfig.brand.legalName,
+    copyright: `© Copyright 2026 by ${siteConfig.brand.legalName}`,
     propertyTypes: ['Detached Duplex', 'Terrace Duplexes', 'Fully detached house', 'Property'],
     amenities: []
   });

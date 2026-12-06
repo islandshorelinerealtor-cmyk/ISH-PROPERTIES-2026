@@ -68,9 +68,9 @@ test('property Worker HTML includes escaped listing metadata and an absolute ima
   const html = await response.text();
 
   assert.equal(response.status, 200);
-  assert.match(html, /<title>Lekki &lt;Luxury&gt; &amp; Homes \| ISH Properties<\/title>/);
+  assert.match(html, /<title>Lekki &lt;Luxury&gt; &amp; Homes \| Island Shoreline Ltd<\/title>/);
   assert.match(html, /property="og:image" content="https:\/\/images\.example\.test\/lekki-home\.jpg"/);
-  assert.match(html, /property="og:url" content="https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev\/property\/lekki-home\/"/);
+  assert.match(html, /property="og:url" content="https:\/\/islandshoreline\.org\/property\/lekki-home\/"/);
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.match(html, /property="og:type" content="website"/);
 });
@@ -106,10 +106,10 @@ test('property listings without a cover image use the share image on the request
   const html = await response.text();
 
   assert.equal(response.status, 200);
-  assert.match(html, /property="og:image" content="https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev\/og\/og-default-v1\.png"/);
+  assert.match(html, /property="og:image" content="https:\/\/islandshoreline\.org\/og\/og-default-v1\.png"/);
 });
 
-test('static HTML share URLs are rewritten to the staging request origin', async () => {
+test('static HTML share URLs remain on the production origin', async () => {
   const { handleRequest } = await import('../worker/index.mjs');
   const env = {
     ASSETS: {
@@ -137,12 +137,12 @@ test('static HTML share URLs are rewritten to the staging request origin', async
   const iconResponse = await handleRequest(new Request('https://ish-properties-2026.islandshorelinerealtor.workers.dev/favicon.ico'), env);
 
   assert.equal(htmlResponse.status, 200);
-  assert.match(html, /og:image" content="https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev\/og\/og-default-v1\.png"/);
-  assert.match(html, /og:url" content="https:\/\/ish-properties-2026\.islandshorelinerealtor\.workers\.dev\/"/);
+  assert.match(html, /og:image" content="https:\/\/islandshoreline\.org\/og\/og-default-v1\.png"/);
+  assert.match(html, /og:url" content="https:\/\/islandshoreline\.org\/"/);
   assert.equal(iconResponse.status, 200);
 });
 
-test('Worker site origin honors SITE_URL and uses the request origin for Workers previews', async () => {
+test('Worker site origin honors production SITE_URL for Workers previews', async () => {
   const { __test__ } = await import('../worker/index.mjs');
   assert.equal(
     __test__.getSiteOrigin(new Request('https://islandshoreline.org/'), {}),
@@ -158,6 +158,6 @@ test('Worker site origin honors SITE_URL and uses the request origin for Workers
     __test__.getSiteOrigin(new Request('https://preview-123.ish-properties.workers.dev/'), {
       SITE_URL: 'https://islandshoreline.org'
     }),
-    'https://preview-123.ish-properties.workers.dev'
+    'https://islandshoreline.org'
   );
 });

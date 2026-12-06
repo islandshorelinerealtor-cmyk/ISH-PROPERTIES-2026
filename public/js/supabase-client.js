@@ -162,6 +162,19 @@
     return /pkce code verifier not found/i.test(String(error && error.message || ''));
   }
 
+  function fetchWithoutPublishableBearer(apiKey) {
+    const fetch = window.fetch.bind(window);
+    return (input, init = {}) => {
+      const requestHeaders = typeof window.Request === 'function' && input instanceof window.Request
+        ? input.headers
+        : undefined;
+      const headers = new window.Headers(requestHeaders);
+      new window.Headers(init.headers || {}).forEach((value, name) => headers.set(name, value));
+      if (headers.get('Authorization') === `Bearer ${apiKey}`) headers.delete('Authorization');
+      return fetch(input, { ...init, headers });
+    };
+  }
+
   function hasPendingOAuthCode() {
     return pendingOAuthCode !== null;
   }
@@ -184,7 +197,7 @@
       const storageKey = getStorageKey(config);
       const storage = getAuthStorage();
       if (isDashboard && pendingOAuthCode === null) removeCallbackCode();
-      window.ishSupabaseClient = window.supabase.createClient(config.url, config.anonKey, {
+      const clientOptions = {
         auth: {
           flowType: 'pkce',
           detectSessionInUrl: true,
@@ -192,7 +205,12 @@
           storageKey,
           storage
         }
-      });
+      };
+      if (config.anonKey.startsWith('sb_publishable_') &&
+          typeof window.fetch === 'function' && typeof window.Headers === 'function') {
+        clientOptions.global = { fetch: fetchWithoutPublishableBearer(config.anonKey) };
+      }
+      window.ishSupabaseClient = window.supabase.createClient(config.url, config.anonKey, clientOptions);
     } else if (isDashboard && pendingOAuthCode === null) {
       removeCallbackCode();
     }

@@ -35,7 +35,7 @@ test('public brochure requests use only the apikey header and published rows', (
   assert.doesNotMatch(data, /Authorization\s*:/);
   assert.match(data, /\/api\/public\/brochures\/\$\{encodeURIComponent\(id\)\}\/file/);
   assert.match(data, /searchParams\.set\('download', '1'\)/);
-  assert.match(data, /storage\/v1\/object\/public\/brochure-covers/);
+  assert.match(data, /IshSupabaseStorageUrl\.buildObjectUrl\(config\.url, 'brochure-covers', path, 'public'\)/);
   assert.doesNotMatch(data, /storage\/v1\/object\/sign/);
   assert.match(data, /brochure_download/);
 });
@@ -51,10 +51,9 @@ test('brochure administration validates PDFs and uses direct resumable uploads',
   assert.match(admin, /retryDelays:\s*delays/);
   assert.match(admin, /removeFingerprintOnSuccess:\s*true/);
   assert.match(admin, /createSignedUploadUrl\(path, \{ upsert: false \}\)/);
-  assert.match(admin, /function normalizeStorageUrl\(storageUrl\)/);
-  assert.match(admin, /url\.pathname = `\/storage\/v1\/object\/\$\{objectPath\[1\]\}`/);
-  assert.match(admin, /normalizeStorageUrl\(data\.signedUrl\)/);
-  assert.match(admin, /\/storage\/v1\/upload\/resumable/);
+  assert.match(admin, /storageUrls\.normalizeObjectUrl\(config\(\)\.url, data\.signedUrl\)/);
+  assert.match(admin, /storageUrls\.buildObjectUrl\([\s\S]*?'uploadSign'/);
+  assert.match(admin, /storageUrls\.resumableUploadUrl\(config\(\)\.url\)/);
   assert.match(admin, /'E-STORAGE-400'/);
   assert.match(admin, /'E-STORAGE-403'/);
   assert.match(admin, /uploadWithXhr\(signedUrl, 'PUT'/);
@@ -131,7 +130,7 @@ test('public brochure cards use click-time PDF links and public cover images', (
   assert.match(page, /target="_blank" rel="noopener noreferrer">View/);
   assert.match(page, /brochureFileUrl\(row\.id, true\)/);
   assert.match(page, /publicCoverUrl\(row\.cover_path\)/);
-  assert.match(page, /row\.cover_path\s*\?[\s\S]*?:\s*pdfIcon/);
+  assert.match(page, /row\.cover_path\s*&&\s*coverUrl[\s\S]*?:\s*pdfIcon/);
   assert.match(page, /image\.parentElement\.innerHTML\s*=\s*pdfIcon/);
   assert.match(page, /alt="\$\{escapeHtml\(row\.title\)\} brochure cover"/);
   assert.match(page, /loading="lazy"/);

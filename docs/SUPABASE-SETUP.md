@@ -7,13 +7,10 @@ The production site is a static Cloudflare Worker with a small Worker handler fo
 1. Create a Supabase project and enable two-factor authentication on the Supabase owner account.
 2. Record the project's region for the privacy notice. Update `[TO BE CONFIRMED]` in the generated `/privacy-policy/` after confirming the region.
 3. In **Project Settings → API**, copy the **Project URL** and the **publishable key** (a legacy anon/public key is also supported).
-4. Edit `public/config.js` (the `url` string on line 2 and the `anonKey` string on line 3) and replace only its two placeholder strings:
-   - `url`: the Project URL.
-   - `anonKey`: the anon/public key.
-   The Cloudflare and Netlify static builds read these values from this file, not from `.env` or Wrangler variables. The build rejects placeholders, malformed project URLs, empty keys, secret/service-role keys, and private-key material before publishing. It generates `cloudflare-site/config.js` from the validated values.
-5. Never put a `service_role`/secret key, database password, Google client secret, or access token in `config.js`, `.env`, the Worker, or Git.
+4. For Cloudflare/Netlify static builds, set `SUPABASE_URL` and `SUPABASE_ANON_KEY` as build variables; locally, put them in the ignored `.env`. The build rejects missing variable names, malformed URLs, placeholder keys, secret/service-role keys, and private-key material before publishing. It generates the public `config.js` asset from those values.
+5. Never put a `service_role`/secret key, database password, Google client secret, or access token in public browser configuration, `.env`, the Worker, or Git.
 
-`public/config.js` is the only project file that contains the public Supabase URL and publishable key. The brochure pages send that key in the `apikey` request header; authenticated admin requests additionally use the current user's Supabase access token. The key is public, not a service credential; RLS must enforce access.
+The generated browser configuration contains only the Project URL and publishable key. The browser sends the key in `apikey`; authenticated admin requests additionally use the current user's Supabase access token. The key is public, not a service credential; RLS must enforce access.
 
 ## 2. Create the database and Storage policies
 
@@ -37,6 +34,8 @@ After running the SQL:
 2. Before each PDF upload, the browser checks `is_admin()` and consumes one request from `consume_brochure_upload_rate_limit()` (20 files per administrator per 15 minutes). It validates the `.pdf` extension, `application/pdf` MIME type, `%PDF-` signature, and 25 MiB maximum before sending bytes. It then uploads directly to Supabase Storage with TUS resumable uploads (6 MiB chunks, two files at a time) at `/storage/v1/upload/resumable`, using the administrator's session and Storage RLS; transient failures use exponential retries, offline uploads pause and resume when connectivity returns, and an object-name conflict is retried with a fresh UUID. Object paths are generated UUIDs rather than the original filename. The Edge Function does not receive PDF bytes. The local `tus-js-client` bundle is served from the Worker; if it fails to load, the dashboard requests a fresh signed-upload URL from Supabase Storage per attempt and uploads with XHR progress, normalizing relative Storage URLs to `/storage/v1/object/...`. The Worker creates 60-second signed PDF URLs only when a visitor clicks View or Download. Public cover thumbnails use permanent public image URLs and do not contain expiring tokens.
 
 For upload failures, the browser console emits a sanitized `[E-*]` JSON diagnostic with HTTP status/backend code, a URL with token-like query values redacted, error name/message, and a failure category. `network-cors-csp` means the browser could not expose an HTTP response; use DevTools Network to distinguish CORS, CSP, and connectivity. The generated `connect-src` allows `https://*.supabase.co`, but the Storage response must also pass CORS for the deployed admin-page origin and request headers.
+
+All brochure, property-image, and listing-image Storage URLs are built or normalized through `public/js/supabase-storage-url.js`. Brochure PDFs remain private and receive a short-lived signed URL only when a visitor clicks View or Download; cover and property images use permanent public URLs.
 
 3. The `brochure-upload` Edge Function is authorization-only and is not required for the direct Storage upload flow. If you deploy it, run `supabase functions deploy brochure-upload --project-ref YOUR_PROJECT_REF`; `supabase/config.toml` disables gateway JWT verification so preflight reaches the handler, which answers `OPTIONS` before authentication and checks `is_admin()` for GET requests. It never accepts a PDF body or uses a service-role key.
 4. Confirm deployment with `supabase functions list --project-ref YOUR_PROJECT_REF` and inspect the `brochure-upload` logs in **Edge Functions → brochure-upload → Logs** if its authorization endpoint returns 5xx or 404. Check its CORS preflight from PowerShell:
@@ -168,7 +167,7 @@ Keep this Supabase callback URI unchanged when switching between staging and pro
 ### Google Cloud OAuth client for staging
 
 - In **Authorized JavaScript origins**, add `https://ish-properties-2026.islandshorelinerealtor.workers.dev`.
-- In **Authorized redirect URIs**, add the Supabase callback for the project configured in `public/config.js`:
+- In **Authorized redirect URIs**, add the Supabase callback for the project configured in the browser build:
   `https://abyskppbjlrhmnjofoni.supabase.co/auth/v1/callback`
   This callback is not the Cloudflare dashboard URL.
 - In the Supabase Google provider settings, use this same Google OAuth Web client ID and secret. Keep the secret in Supabase only.
@@ -202,7 +201,7 @@ For the Cloudflare dashboard's Workers Builds settings, use:
 - **Build command:** `npm run build:cloudflare`
 - **Deploy command:** `npx wrangler deploy`
 
-The static build is self-contained: it creates a temporary SQLite database and uploads directory, uses committed page/data inputs, and does not read `.env` or Wrangler variables for Supabase configuration. The public URL and publishable key are taken from `public/config.js`; missing or placeholder values stop the build with an actionable error. `cloudflare-site/` is generated and gitignored; `config.js` is generated from the validated source values, and the build audits routes, local links, and server-only/secret files before returning successfully.
+Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GEOAPIFY_PUBLIC_API_KEY` under **Build variables** for both Production and Preview. Missing variables stop the build with a message listing names only. The Supabase values are not Worker Runtime variables: the generated public `config.js` carries the browser-safe URL and publishable key, and the Worker reads that asset. Set Worker Runtime `SITE_URL` to `https://islandshoreline.org` in Production; Preview deployments on `workers.dev` use their request origin. `cloudflare-site/` is generated and gitignored; the build audits routes, local links, and server-only/secret files before returning successfully.
 
 `wrangler.jsonc` binds the generated `cloudflare-site` directory as static assets, routes the Worker to `islandshoreline.org` and `www.islandshoreline.org`, and runs the Worker first so it can resolve the static route manifest, public snapshot APIs, property previews, and `/sitemap-properties.xml`. The Worker canonicalizes `www` to the root domain.
 
@@ -228,7 +227,7 @@ When deploying the Node server on the production domain, add the production call
 
 Use the exact hostname that will serve the Node app if it differs. This redirect flow does not need Authorized JavaScript origins. If the OAuth consent screen is in **Testing** mode, add `islandshorelinerealtor@gmail.com` under **Test users**. Start the server with `npm start` and open `http://localhost:3000/admin/`.
 
-The Cloudflare static dashboard is a separate frontend and uses Supabase Auth with Google as its provider. Its browser config must be supplied in `public/config.js`; the static build intentionally does not read `.env`. The Node server and its Google OAuth session flow do not run on Cloudflare Workers; deploy the Node app to a Node-capable host.
+The Cloudflare static dashboard is a separate frontend and uses Supabase Auth with Google as its provider. Its browser config comes from the same public build variables. The Node server and its Google OAuth session flow do not run on Cloudflare Workers; deploy the Node app to a Node-capable host.
 
 For static Cloudflare testing after `npm ci`:
 

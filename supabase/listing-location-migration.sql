@@ -146,6 +146,7 @@ from public.listings as l
 where l.status = 'published';
 
 revoke select on public.listings from anon;
+grant select (status, type, category, amenities, features) on public.listings to anon;
 grant select on public.listings_public to anon, authenticated;
 
 drop policy if exists listings_read_published on public.listings;

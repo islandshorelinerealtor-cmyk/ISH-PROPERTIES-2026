@@ -94,6 +94,7 @@ create or replace function public.get_listing_facets()
 returns jsonb
 language sql
 stable
+security invoker
 set search_path = ''
 as $$
   select jsonb_build_object(

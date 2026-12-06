@@ -5,6 +5,7 @@
   const TWELVE_MONTHS = 365 * 24 * 60 * 60 * 1000;
   const config = window.ISH_SITE_CONFIG;
   let activeChoice = null;
+  let elfsightPlatformPromise = null;
   const heroSocial = document.querySelector('.ish-hero-social');
   const heroSocialRail = heroSocial && heroSocial.closest('.ish-hero-social-rail');
   const homeHero = heroSocialRail && heroSocialRail.closest('.ish-home-hero');
@@ -134,16 +135,112 @@
       document.head.appendChild(script);
       pushEvent('gtm.js', { 'gtm.start': Date.now() });
     }
-    if (choice.marketing) loadReviewsWidget();
+    if (choice.marketing) {
+      loadReviewsWidget();
+      loadLinkedInFeed();
+      loadLocatorMap();
+    }
   }
 
-  function loadReviewsWidget() {
-    if (!document.getElementById('google-reviews') || document.querySelector('[data-ish-elfsight]')) return;
+  function loadElfsightPlatform() {
+    if (elfsightPlatformPromise) return elfsightPlatformPromise;
+    const existing = document.querySelector('script[src="https://elfsightcdn.com/platform.js"]');
+    if (existing) {
+      if (existing.dataset.loaded === 'true') {
+        elfsightPlatformPromise = Promise.resolve();
+      } else {
+        elfsightPlatformPromise = new Promise(function (resolve, reject) {
+          existing.addEventListener('load', function () {
+            existing.dataset.loaded = 'true';
+            resolve();
+          }, { once: true });
+          existing.addEventListener('error', reject, { once: true });
+        });
+      }
+      return elfsightPlatformPromise;
+    }
     const script = document.createElement('script');
     script.src = 'https://elfsightcdn.com/platform.js';
     script.async = true;
     script.dataset.ishElfsight = 'true';
+    elfsightPlatformPromise = new Promise(function (resolve, reject) {
+      script.addEventListener('load', function () {
+        script.dataset.loaded = 'true';
+        resolve();
+      }, { once: true });
+      script.addEventListener('error', reject, { once: true });
+    });
     document.head.appendChild(script);
+    return elfsightPlatformPromise;
+  }
+
+  function loadReviewsWidget() {
+    if (!document.getElementById('google-reviews') || document.querySelector('[data-ish-elfsight]')) return;
+    loadElfsightPlatform().catch(function (error) {
+      console.error('Elfsight platform could not be loaded.', error);
+    });
+  }
+
+  function loadLinkedInFeed() {
+    const widget = document.querySelector('[data-li-feed-widget]');
+    if (!widget || widget.dataset.loaded === 'true' || widget.dataset.failed === 'true') return;
+    const app = document.createElement('div');
+    app.className = 'elfsight-app-6f6bd955-ce48-429e-9c9d-b1bd6193b8f3';
+    app.setAttribute('data-elfsight-app-lazy', '');
+    widget.replaceChildren(app);
+    widget.hidden = false;
+    widget.dataset.loaded = 'true';
+    let rendered = false;
+    const observer = new MutationObserver(function () {
+      if (!app.querySelector('iframe, .eapps-widget, [class*="eapps-widget"]')) return;
+      rendered = true;
+      observer.disconnect();
+    });
+    observer.observe(app, { childList: true, subtree: true });
+    const timeout = window.setTimeout(function () {
+      observer.disconnect();
+      if (!rendered && !app.querySelector('iframe, .eapps-widget, [class*="eapps-widget"]')) {
+        widget.hidden = true;
+        widget.dataset.failed = 'true';
+      }
+    }, 8000);
+    loadElfsightPlatform().catch(function (error) {
+      window.clearTimeout(timeout);
+      observer.disconnect();
+      widget.hidden = true;
+      widget.dataset.failed = 'true';
+      console.error('LinkedIn feed could not be loaded.', error);
+    });
+  }
+
+  function loadLocatorMap() {
+    const container = document.querySelector('[data-li-map-frame]');
+    if (!container || container.dataset.loaded === 'true' || container.dataset.failed === 'true') return;
+    const iframe = document.createElement('iframe');
+    iframe.title = 'Locations map for ' + (config?.brand?.name || 'Island Shoreline Ltd');
+    iframe.width = '100%';
+    iframe.height = '100%';
+    iframe.loading = 'lazy';
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+    iframe.src = 'https://storage.googleapis.com/maps-solutions-2cvj9f0szs/locator-plus/gaox/locator-plus.html';
+    let loaded = false;
+    const timeout = window.setTimeout(function () {
+      if (loaded) return;
+      container.hidden = true;
+      container.dataset.failed = 'true';
+    }, 15000);
+    iframe.addEventListener('load', function () {
+      loaded = true;
+      window.clearTimeout(timeout);
+    }, { once: true });
+    iframe.addEventListener('error', function () {
+      window.clearTimeout(timeout);
+      container.hidden = true;
+      container.dataset.failed = 'true';
+    }, { once: true });
+    container.replaceChildren(iframe);
+    container.hidden = false;
+    container.dataset.loaded = 'true';
   }
 
   function saveChoice(analytics, marketing) {
@@ -207,6 +304,14 @@
       else if (action === 'save' && banner) {
         saveChoice(banner.querySelector('[name="analytics"]').checked, banner.querySelector('[name="marketing"]').checked);
       }
+      return;
+    }
+    if (target.closest('[data-li-feed-load]')) {
+      loadLinkedInFeed();
+      return;
+    }
+    if (target.closest('[data-li-map-load]')) {
+      loadLocatorMap();
       return;
     }
     if (target.closest('[data-cookie-settings]')) {

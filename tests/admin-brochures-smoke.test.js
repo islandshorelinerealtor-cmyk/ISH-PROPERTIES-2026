@@ -275,6 +275,7 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       '/admin-api/admin-ui.js'
     ]);
 
+    window.eval(read('public/js/supabase-storage-url.js'));
     for (const script of adminScripts) {
       let source = read(path.join('admin', path.basename(script)));
       if (script.endsWith('/brochures-admin.js')) {
@@ -510,6 +511,30 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       request.pathname === '/rest/v1/brochures'), true);
     assert.equal(requests.some(request => request.method === 'DELETE' &&
       request.pathname === '/storage/v1/object/brochures'), true);
+
+    window.SupabaseDashboardRouter.navigate('brochures');
+    await waitFor(() => window.document.querySelector('#view [data-action="brochure-new"]'),
+      'brochures list for small PDF upload');
+    window.document.querySelector('#view [data-action="brochure-new"]').click();
+    await waitFor(() => window.document.querySelector('#brochure-editor-form'), 'small PDF upload editor');
+    const smallForm = window.document.querySelector('#brochure-editor-form');
+    smallForm.elements.title.value = 'Small PDF upload';
+    smallForm.elements.title.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const smallPdf = new window.File([new Uint8Array([37, 80, 68, 70, 45, 49])], 'small.pdf', {
+      type: 'application/pdf'
+    });
+    Object.defineProperty(smallForm.elements.pdf, 'files', { configurable: true, value: [smallPdf] });
+    smallForm.elements.pdf.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(() => !smallForm.querySelector('[type="submit"]').disabled, 'small PDF cover preparation');
+    smallForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => requests.some(request => request.method === 'POST' &&
+      request.pathname === '/rest/v1/brochures' &&
+      JSON.parse(request.body).title === 'Small PDF upload'), 'small PDF saved record');
+    const smallRecord = JSON.parse(requests.find(request => request.method === 'POST' &&
+      request.pathname === '/rest/v1/brochures' &&
+      JSON.parse(request.body).title === 'Small PDF upload').body);
+    assert.equal(smallRecord.file_size, smallPdf.size);
+    assert.match(smallRecord.file_path, /^[a-z0-9-]+\.pdf$/i);
 
     window.SupabaseDashboardRouter.navigate('brochures');
     await waitFor(() => window.document.querySelector('#view [data-action="brochure-new"]'),

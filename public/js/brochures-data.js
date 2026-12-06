@@ -21,8 +21,48 @@
       !config.anonKey || config.anonKey.startsWith('YOUR_');
   }
 
-  function encodeStoragePath(value) {
-    return String(value || '').split('/').map(encodeURIComponent).join('/');
+  function safeDiagnosticMessage(value) {
+    return String(value || 'Request failed')
+      .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+      .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
+      .replace(/\b(?:sb_(?:publishable|secret)_|sk_live_)[A-Za-z0-9_-]+\b/gi, '[redacted]')
+      .replace(/([?&](?:token|apikey|key|cookie|signature)=)[^&\s]+/gi, '$1[redacted]')
+      .replace(/\b(access[_ -]?token|refresh[_ -]?token|api[_ -]?key|cookie|secret|password)\s*[:=]\s*["']?[^"',;\s]+/gi, '$1=[redacted]')
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]');
+  }
+
+  async function reportRequestFailure(scope, response, url, error) {
+    let detail = {};
+    if (response) {
+      try {
+        const body = await response.clone().json();
+        detail = body && typeof body === 'object' ? body : {};
+      } catch {
+        detail = {};
+      }
+    }
+    const config = window.ISH_SUPABASE_CONFIG;
+    const errorMessage = safeDiagnosticMessage(
+      detail.message || detail.error_description || detail.error || error?.message
+    );
+    const status = response?.status ?? null;
+    const failureKind = status !== null
+      ? 'http'
+      : /content security policy|connect-src|blocked by csp/i.test(errorMessage)
+        ? 'csp'
+        : /cors|cross-origin/i.test(errorMessage)
+          ? 'cors'
+          : error?.name === 'TypeError'
+            ? 'network-cors-csp'
+            : 'unknown';
+    console.error(`[Brochures] ${scope} failed`, {
+      status,
+      url: window.IshSupabaseStorageUrl.redactUrl(url, config?.url || location.origin),
+      backendCode: String(detail.code || '').replace(/[^a-z0-9_.-]/gi, '').slice(0, 80),
+      errorName: String(error?.name || (response ? 'HttpError' : 'NetworkError')),
+      errorMessage,
+      failureKind
+    });
   }
 
   function brochureFileUrl(id, download = false) {
@@ -33,7 +73,7 @@
 
   function publicCoverUrl(path) {
     const config = getConfig();
-    return new URL(`/storage/v1/object/public/brochure-covers/${encodeStoragePath(path)}`, config.url).href;
+    return window.IshSupabaseStorageUrl.buildObjectUrl(config.url, 'brochure-covers', path, 'public');
   }
 
   async function getPublishedBrochures() {
@@ -48,12 +88,38 @@
         limit: '1000',
         offset: String(offset)
       });
-      const response = await fetch(`${config.url}/rest/v1/brochures?${query}`, {
-        headers: { apikey: config.anonKey },
-        cache: 'no-store'
-      });
-      if (!response.ok) throw new Error('Brochures could not be loaded. Please try again later.');
-      const rows = await response.json();
+      const requestUrl = new URL('/rest/v1/brochures', config.url);
+      requestUrl.search = query.toString();
+      let response;
+      try {
+        response = await fetch(requestUrl, {
+          headers: { apikey: config.anonKey },
+          cache: 'no-store'
+        });
+      } catch (error) {
+        await reportRequestFailure('brochure list request', null, requestUrl.href, error);
+        throw new Error('Brochures could not be loaded. Please try again later.');
+      }
+      if (!response.ok) {
+        await reportRequestFailure('brochure list request', response, requestUrl.href);
+        throw new Error('Brochures could not be loaded. Please try again later.');
+      }
+      let rows;
+      try {
+        rows = await response.json();
+      } catch (error) {
+        await reportRequestFailure('brochure list response', response, requestUrl.href, error);
+        throw new Error('Brochures could not be loaded. Please try again later.');
+      }
+      if (!Array.isArray(rows)) {
+        await reportRequestFailure(
+          'brochure list response',
+          response,
+          requestUrl.href,
+          new Error('The brochure list response was not valid JSON data.')
+        );
+        throw new Error('Brochures could not be loaded. Please try again later.');
+      }
       brochures.push(...rows);
       if (rows.length < 1000) return brochures;
     }
@@ -148,6 +214,7 @@
     getListingBrochure,
     brochureFileUrl,
     publicCoverUrl,
+    reportRequestFailure,
     incrementDownload
   };
 }());

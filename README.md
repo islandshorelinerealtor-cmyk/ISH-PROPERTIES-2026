@@ -6,7 +6,7 @@ The production site is a static Cloudflare Worker. Supabase provides public prop
 
 1. Follow [docs/SUPABASE-SETUP.md](docs/SUPABASE-SETUP.md) to create the project and configure Google Auth.
 2. Run [`supabase/listings-schema.sql`](supabase/listings-schema.sql) in the Supabase SQL Editor.
-3. Paste the Project URL and anon/public key into the two fields in `public/config.js`. Never use the service-role/secret key.
+3. Configure the Project URL and publishable (or legacy anon/public) key as build variables `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Never use the service-role/secret key.
 4. Add the first administrator email to `public.admin_emails` through the SQL Editor.
 
 ## Local development and deployment
@@ -27,7 +27,7 @@ npm run build:cloudflare
 npm run deploy:cloudflare
 ```
 
-For Cloudflare Workers Builds, set **Build command** to `npm run build:cloudflare` and **Deploy command** to `npx wrangler deploy`. The build creates the ignored `cloudflare-site/` directory before Wrangler deploys it. It loads build-time values from `.env` locally and Cloudflare Build variables in CI, but does not use local database/uploads.
+For Cloudflare Workers Builds, set **Build command** to `npm run build:cloudflare` and **Deploy command** to `npx wrangler deploy`. The build creates the ignored `cloudflare-site/` directory before Wrangler deploys it. Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GEOAPIFY_PUBLIC_API_KEY` under Build variables for both Production and Preview. The two Supabase values are embedded into the generated public `config.js`; they are not Worker Runtime variables. The Worker reads that generated asset, so no Supabase Runtime variable is required. Set Worker Runtime `SITE_URL` to `https://islandshoreline.org` in Production; Preview deployments on `workers.dev` use their request origin. Locally, the build reads the Supabase and Geoapify values from `.env`.
 
 ### Geoapify location search
 

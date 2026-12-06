@@ -132,7 +132,7 @@ app.use((req, res, next) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Cache-Control', 'no-store');
   }
-  const siteUrl = new URL(process.env.SITE_URL || siteConfig.siteUrl);
+  const siteUrl = new URL(siteConfig.siteUrl);
   const host = req.hostname.toLowerCase();
   if ([siteUrl.hostname, `www.${siteUrl.hostname}`].includes(host)) {
     if (host !== siteUrl.hostname || req.protocol !== siteUrl.protocol.replace(/:$/, '')) {
@@ -750,8 +750,8 @@ app.get('/api/public/settings', (_req, res) => {
     'socialLinks', 'logo', 'favicon', 'brochure', 'mapEmbed', 'footerText', 'copyright', 'propertyTypes', 'amenities'];
   res.json({
     ...Object.fromEntries(publicKeys.filter(key => settings[key] !== undefined).map(key => [key, settings[key]])),
-    companyName: siteConfig.business.name,
-    brandName: siteConfig.business.brand,
+    companyName: siteConfig.brand.name,
+    brandName: siteConfig.brand.name,
     address: siteConfig.business.address,
     phone: siteConfig.business.phoneDisplay,
     mobile: siteConfig.business.phoneDisplay,
@@ -760,7 +760,8 @@ app.get('/api/public/settings', (_req, res) => {
   });
 });
 app.get('/api/public/site-config', (_req, res) => res.json({
-  siteUrl: process.env.SITE_URL || siteConfig.siteUrl,
+  siteUrl: siteConfig.siteUrl,
+  brand: siteConfig.brand,
   business: siteConfig.business,
   analytics: { gtmId: process.env.GTM_ID || siteConfig.analytics.gtmId },
   integrations: { web3formsAccessKey: process.env.WEB3FORMS_ACCESS_KEY || '' }
@@ -908,12 +909,12 @@ function menuForRequest(reqPath) {
   return { items, markup: renderNavigationItems(items, reqPath), fallback };
 }
 function currentUrl(req) {
-  return `${(process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '')}${req.path}`;
+  return `${siteConfig.siteUrl.replace(/\/$/, '')}${req.path}`;
 }
 function cleanInternalHref(value) {
   const raw = String(value || '');
   if (!raw || raw.startsWith('#') || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) return raw;
-  const baseUrl = (process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '');
+  const baseUrl = siteConfig.siteUrl.replace(/\/$/, '');
   let url;
   try { url = new URL(raw, baseUrl); }
   catch { return raw; }
@@ -1126,13 +1127,15 @@ function renderPropertyPage(html) {
         <div class="ish-property-lists"><section><h2>Amenities</h2><ul id="ish-property-amenities"></ul></section><section><h2>Features</h2><ul id="ish-property-features"></ul></section></div>
         <section><h2>Location</h2><div id="ish-property-map" class="ish-map-panel"></div><a id="ish-property-directions" class="theme-btn btn-style-two" target="_blank" rel="noopener noreferrer" hidden>Get directions</a></section>
         <a class="theme-btn btn-style-one" href="#ish-property-enquiry" data-property-enquire-link>Enquire</a>
-      </article><aside class="col-lg-4"><form id="ish-property-enquiry" class="ish-enquiry-form ish-property-enquiry-card" data-web3forms data-property-enquiry>
+      </article><aside class="col-lg-4"><form id="ish-property-enquiry" class="ish-enquiry-form ish-property-enquiry-card" data-web3forms data-property-enquiry novalidate>
         <h2 class="h3" tabindex="-1">Enquire about this property</h2>
-        <label>Full name<input name="name" type="text" required maxlength="120" autocomplete="name"></label>
-        <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
-        <label>Phone / WhatsApp number<input name="phone" type="tel" required maxlength="40" autocomplete="tel"></label>
-        <label>Message<textarea name="message" required maxlength="5000"></textarea></label>
-        <label class="ish-consent"><input name="privacyConsent" type="checkbox" required><span>I agree to the <a href="/privacy-policy/">Privacy Policy</a> and consent to ISH Properties contacting me about this enquiry.</span></label>
+        <p class="ish-required-note"><span aria-hidden="true">*</span> Required</p>
+        <label class="ish-contact-field ish-field-required"><span class="ish-contact-field-label">Full name <span class="ish-required-mark" aria-hidden="true">*</span></span><input id="ish-property-name" name="name" type="text" required aria-required="true" maxlength="120" autocomplete="name"><span class="ish-field-error" data-field-error aria-live="polite"></span></label>
+        <label class="ish-contact-field ish-field-required"><span class="ish-contact-field-label">Email <span class="ish-required-mark" aria-hidden="true">*</span></span><input id="ish-property-email" name="email" type="email" required aria-required="true" maxlength="254" autocomplete="email"><span class="ish-field-error" data-field-error aria-live="polite"></span></label>
+        <label class="ish-contact-field ish-field-required"><span class="ish-contact-field-label">Phone / WhatsApp number <span class="ish-required-mark" aria-hidden="true">*</span></span><input id="ish-property-phone" name="phone" type="tel" required aria-required="true" maxlength="40" autocomplete="tel"><span class="ish-field-error" data-field-error aria-live="polite"></span></label>
+        <label class="ish-contact-field ish-field-required"><span class="ish-contact-field-label">Message <span class="ish-required-mark" aria-hidden="true">*</span></span><textarea id="ish-property-message" name="message" required aria-required="true" maxlength="5000"></textarea><span class="ish-field-error" data-field-error aria-live="polite"></span></label>
+        <label class="ish-consent" data-consent-field><input name="privacyConsent" type="checkbox" required aria-required="true"><span>I agree to the <a href="/privacy-policy/">Privacy Policy</a> and consent to Island Shoreline Ltd contacting me about my message.</span></label>
+        <p class="ish-field-error ish-consent-error" data-consent-error aria-live="polite"></p>
         <input class="ish-honeypot" type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true">
         <button class="theme-btn btn-style-one" type="submit">Send enquiry</button>
         <p class="ish-form-feedback" role="status" aria-live="polite" tabindex="-1"></p>
@@ -1156,7 +1159,7 @@ function renderSharedServices() {
   return `<section class="services-section ish-services-section pt-80 pb-80" aria-labelledby="ish-services-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-services-title" class="h2 title"><span>Our</span> Services</h2></div><div class="ish-service-cards"><article class="ish-service-card ish-service-sales" role="img" aria-label="Property Sales and Investment Advisory"><div class="ish-service-card-content"><h3>Property Sales &amp; Investment Advisory</h3><p>We source and deliver premium residential, commercial, and mixed-use properties designed to meet the lifestyle and financial goals of our clients.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article><article class="ish-service-card ish-service-development" role="img" aria-label="Property Development"><div class="ish-service-card-content"><h3>Property Development</h3><p>From concept to completion, we develop real estate projects that reflect quality, sustainability, and long-term value.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article><article class="ish-service-card ish-service-management" role="img" aria-label="Estate Management"><div class="ish-service-card-content"><h3>Estate Management</h3><p>Our estate management solutions ensure safety, order, and long-lasting value for properties and communities under our care.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article></div></div></section>`;
 }
 function renderHomePage(html) {
-  const hero = `<section class="hero-section"><div class="hero-1 bg-cover" style="background-image: url('/images/banner/hero-bg-1-1.jpg');"><div class="hero-content"><h1 class="h1 hero-title"><span>Think <span class="ish-typewriter-slot"><span class="ish-typewriter-sizer" aria-hidden="true">Citizenship</span><span class="ish-typewriter-word" data-words="Property|Investments|Citizenship|Luxury">Property</span><span class="ish-typewriter-cursor" aria-hidden="true">|</span></span></span><br>Think Island Shoreline</h1><p class="text">Fastest Growing Real Estate Brand in Nigeria</p><a href="/grid-layout/?layout=grid-3&amp;sort=newest" class="btn-style-two">See our properties <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></a></div><div class="hero-bottom-items"><div class="content"><div class="counter-items"><div class="h2">210+</div><div class="h6">Satisfied Clients</div></div><p class="text">Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria.</p></div><div class="hero-image"><img src="/images/resource/island-shoreline-property.webp" alt="Modern residential building"></div></div></div></section>`;
+  const hero = `<section class="hero-section"><div class="hero-1 bg-cover" style="background-image: url('/images/banner/hero-bg-1-1.jpg');"><div class="hero-content"><div class="h1 hero-title ish-home-title"><span class="ish-home-animated-line" aria-hidden="true">Think <span class="ish-typewriter-slot"><span class="ish-typewriter-sizer" aria-hidden="true">Citizenship</span><span class="ish-typewriter-word" data-words="Property|Investments|Citizenship|Luxury">Property</span><span class="ish-typewriter-cursor" aria-hidden="true">|</span></span></span><h1 class="ish-home-title-static"><span>Think Island Shoreline</span></h1></div><p class="text">Fastest Growing Real Estate Brand in Nigeria</p><a href="/grid-layout/?layout=grid-3&amp;sort=newest" class="btn-style-two">See our properties <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></a></div><div class="hero-bottom-items"><div class="content"><div class="counter-items"><div class="h2">210+</div><div class="h6">Satisfied Clients</div></div><p class="text">Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria.</p></div><div class="hero-image"><img src="/images/resource/island-shoreline-property.webp" alt="Modern residential building"></div></div></div></section>`;
   const heroSocialLinks = [
     { name: 'Instagram', url: 'https://www.instagram.com/ishproperties' },
     { name: 'LinkedIn', url: 'https://www.linkedin.com/company/island-shoreline-ltd/' },
@@ -1191,7 +1194,8 @@ function renderHomePage(html) {
 function renderPostCard(post) {
   const href = `/blog/${encodeURIComponent(post.slug)}/`;
   const image = post.featuredImage ? safeMediaUrl(post.featuredImage) : '/images/resource/property-placeholder.svg';
-  return `<div class="col-lg-4 col-md-6"><article class="blog-box"><div class="inner-box"><div class="image-box"><a href="${href}"><img src="${escapeXml(image)}" alt="${escapeXml(post.title || 'Blog post')}" loading="lazy" decoding="async"></a></div><div class="content-box"><div class="post-meta">${escapeXml(post.category || '')}</div><h2 class="h4 title"><a href="${href}">${escapeXml(post.title || 'Blog post')}</a></h2><p>${escapeXml(post.author || '')}${post.date ? ` · ${escapeXml(post.date)}` : ''}</p><p>${escapeXml(post.excerpt || '')}</p><a class="read-more-btn" href="${href}"><span class="btn-title">Read More</span></a></div></div></article></div>`;
+  const author = normalizeBrandCopy(post.author || siteConfig.brand.name);
+  return `<div class="col-lg-4 col-md-6"><article class="blog-box"><div class="inner-box"><div class="image-box"><a href="${href}"><img src="${escapeXml(image)}" alt="${escapeXml(post.title || 'Blog post')}" loading="lazy" decoding="async"></a></div><div class="content-box"><div class="post-meta">${escapeXml(post.category || '')}</div><h2 class="h4 title"><a href="${href}">${escapeXml(post.title || 'Blog post')}</a></h2><p>${escapeXml(author)}${post.date ? ` · ${escapeXml(post.date)}` : ''}</p><p>${escapeXml(post.excerpt || '')}</p><a class="read-more-btn" href="${href}"><span class="btn-title">Read More</span></a></div></div></article></div>`;
 }
 function renderBlogIndex(html, req) {
   const query = String(req.query.q || '').trim().toLowerCase();
@@ -1213,7 +1217,8 @@ function renderBlogIndex(html, req) {
     : '';
   const recent = postRows().slice(0, 5).map(post => `<li><a href="/blog/${encodeURIComponent(post.slug)}.html">${escapeXml(post.title || 'Blog post')}</a></li>`).join('');
   const cards = posts.map(renderPostCard).join('');
-  const section = `<section class="blog-section-three pt-120 pb-90"><div class="auto-container"><div class="row"><div class="col-lg-8"><div class="row">${cards || '<p>Content coming soon.</p>'}</div>${pagination}</div><aside class="col-lg-4 ish-blog-sidebar"><form action="/blog.html" method="get" role="search"><label>Search<input type="search" name="q" value="${escapeXml(req.query.q || '')}"></label><button class="theme-btn btn-style-one" type="submit">Search</button></form><h2 class="h3">Recent posts</h2><ul>${recent}</ul></aside></div></div></section>`;
+  const linkedInSection = `<section class="li-feed-section pt-80 pb-80" aria-labelledby="li-feed-title"><div class="auto-container"><div class="sec-title"><h2 class="h2 title" id="li-feed-title">Latest from LinkedIn</h2><p>Updates from our LinkedIn page.</p></div><div class="li-feed-widget" data-li-feed-widget><div class="li-feed-placeholder" data-li-feed-placeholder><p>This content is hosted by Elfsight and LinkedIn. Load it?</p><button class="theme-btn btn-style-one" type="button" data-li-feed-load>Load feed</button></div></div><a class="theme-btn btn-style-one li-feed-follow" href="https://www.linkedin.com/company/island-shoreline-ltd/" target="_blank" rel="noopener noreferrer">Follow us on LinkedIn</a></div></section>`;
+  const section = `<section class="blog-section-three pt-120 pb-90"><div class="auto-container"><div class="row"><div class="col-lg-8"><div class="row">${cards || '<p>Content coming soon.</p>'}</div>${pagination}</div><aside class="col-lg-4 ish-blog-sidebar"><form action="/blog.html" method="get" role="search"><label>Search<input type="search" name="q" value="${escapeXml(req.query.q || '')}"></label><button class="theme-btn btn-style-one" type="submit">Search</button></form><h2 class="h3">Recent posts</h2><ul>${recent}</ul></aside></div></div></section><!-- Elfsight LinkedIn Feed | Untitled LinkedIn Feed -->${linkedInSection}`;
   return html.replace(/<section class="blog-section-three[^"]*">[\s\S]*?<\/section>/i, section);
 }
 function replaceBalancedSection(html, className, replacement) {
@@ -1250,9 +1255,8 @@ function renderLegalPage(html, kind) {
   const privacy = `<article class="ish-legal-copy"><p class="ish-legal-updated">Last updated: 23 November 2026</p>
     <nav aria-label="Privacy policy contents"><h2 class="h3">Contents</h2><ol><li><a href="#who-we-are">Who we are</a></li><li><a href="#data-we-collect">Data we collect and why</a></li><li><a href="#providers">Service providers and international transfers</a></li><li><a href="#cookies">Cookies and local storage</a></li><li><a href="#retention-security">Retention and security</a></li><li><a href="#your-rights">Your rights and complaints</a></li><li><a href="#children-changes">Children and changes</a></li></ol></nav>
     <section id="who-we-are"><h2>Who we are</h2><p>Island Shoreline Property Ltd (ISH Properties) operates this website. Contact us at <a href="mailto:${escapeXml(siteConfig.business.email)}">${escapeXml(siteConfig.business.email)}</a>, <a href="tel:${escapeXml(siteConfig.business.phoneLink)}">${escapeXml(siteConfig.business.phoneDisplay)}</a>, or 97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos, Nigeria. For privacy requests, use the contact details above and include “Privacy request” in the subject line.</p></section>
-    <section id="data-we-collect"><h2>Data we collect and why</h2><p>We use information for the purposes below. Where consent is required, we ask for it before optional tools run. The lawful bases described here are a draft and require local legal review.</p><ul><li><strong>Contact and property enquiries:</strong> name, email, phone number, message and, for property enquiries, the property title, URL, price and slug. We use this to respond to a request and take steps requested before a possible service relationship; Web3Forms delivers contact-page form submissions. The server also has an enquiry API that stores submitted records in SQLite and can send email when SMTP is configured. Enquiry records are retained only as long as needed to respond, meet legal obligations and resolve disputes; a specific retention schedule must be approved before launch.</li><li><strong>Property listing and administrator data:</strong> published property descriptions, addresses, prices, features and images are stored in Supabase; the administrator's Google email and authentication session are processed for access control. The Supabase project region is [TO BE CONFIRMED].</li><li><strong>Telephone, email and WhatsApp:</strong> contact details and the information you choose to share, used to respond to your communication. WhatsApp, phone and email services have their own processing practices; no message content is collected by this website merely because you click a link.</li><li><strong>Optional analytics and marketing:</strong> the site can load Google Tag Manager only after consent and only on the configured production domain. No GTM ID is configured in this build. The Elfsight reviews widget is also held until marketing consent. The legal basis is consent.</li><li><strong>Maps and directions:</strong> when a map is displayed, OpenStreetMap tile servers receive the network request needed to return map tiles; the browser also loads Leaflet from a CDN. If you choose Get directions, your browser opens Google Maps with the office address.</li><li><strong>Saved favourites:</strong> listing IDs are saved in your browser when you choose the Save control. They are not sent to us by the favourites feature.</li><li><strong>Security and administration:</strong> admin sessions and audit records support access control and administration. The hosting configuration may also create server logs such as IP address and request time; the hosting provider, exact log fields and retention schedule must be confirmed before launch.</li><li><strong>Program enquiry forms:</strong> the site currently contains embedded Zoho Forms on some citizenship/residency pages. Information you enter there is processed by Zoho and the form owner under their respective notices.</li></ul></section>
-    <section id="providers"><h2>Service providers and international transfers</h2><p>Based on the current code, service providers may include Supabase for administrator authentication, published property listings and listing-image storage (project region: [TO BE CONFIRMED]); Web3Forms (contact-form delivery), Zoho Forms (embedded program enquiry forms), Elfsight (Google reviews widget after consent), Google Tag Manager if configured and consented to, OpenStreetMap (map tiles), Google Maps (only if you open directions), and the website hosting provider. Google processes administrator sign-in information. Some providers may process information outside Nigeria, including in the United States or other countries. Review each provider's current privacy notice, location, subprocessors and applicable transfer safeguards before launch.</p></section>
-    <section id="cookies"><h2>Cookies and local storage</h2><ul><li><strong>Supabase Auth session:</strong> the Supabase JavaScript client stores and refreshes the admin session in browser storage using its defaults; it is cleared when you sign out or the session is rejected. The admin interface also stores a last-activity timestamp to enforce its 30-minute idle logout; it contains no token.</li><li><strong>ish-cookie-consent:</strong> first-party localStorage entry recording essential, analytics and marketing preferences and the choice date; the choice is re-asked after 12 months. It is essential for remembering your consent choice.</li><li><strong>ish-favorite-&lt;listing-id&gt;:</strong> first-party localStorage value recording a saved listing choice; it remains until removed by the user or browser.</li><li><strong>Elfsight/Google or map-provider storage:</strong> optional third-party storage may be set after the relevant widget or service is loaded. Exact cookie names and duration depend on those providers and must be confirmed from their production behavior.</li></ul></section>
+    <section id="providers"><h2>Service providers and international transfers</h2><p>Based on the current code, service providers may include Supabase for administrator authentication, published property listings and listing-image storage (project region: [TO BE CONFIRMED]); Web3Forms (contact-form delivery), Zoho Forms (embedded program enquiry forms), Elfsight (Google reviews widget and LinkedIn feed after marketing consent), Google Tag Manager if configured and consented to, OpenStreetMap (existing map tiles), Google Maps (directions links), and Google Maps Platform's locator hosted on Google Cloud Storage after consent, plus the website hosting provider. Google processes administrator sign-in information. Some providers may process information outside Nigeria, including in the United States or other countries. Review each provider's current privacy notice, location, subprocessors and applicable transfer safeguards before launch.</p></section>
+    <section id="cookies"><h2>Cookies and local storage</h2><ul><li><strong>Supabase Auth session:</strong> the Supabase JavaScript client stores and refreshes the admin session in browser storage using its defaults; it is cleared when you sign out or the session is rejected. The admin interface also stores a last-activity timestamp to enforce its 30-minute idle logout; it contains no token.</li><li><strong>ish-cookie-consent:</strong> first-party localStorage entry recording essential, analytics and marketing preferences and the choice date; the choice is re-asked after 12 months. It is essential for remembering your consent choice.</li><li><strong>ish-favorite-&lt;listing-id&gt;:</strong> first-party localStorage value recording a saved listing choice; it remains until removed by the user or browser.</li><li><strong>Elfsight, LinkedIn and Google Maps Platform storage:</strong> optional third-party storage may be set after the relevant widget or locator is loaded following marketing consent or an explicit load choice. Exact cookie names and duration depend on those providers and must be confirmed from their production behavior.</li></ul></section>
     <section id="retention-security"><h2>Retention and security</h2><p>We keep information only as long as needed for the stated purpose, legal obligations and the resolution of enquiries or disputes. A specific schedule for enquiry records, logs, backups and deleted content has not yet been approved and must be set by the business before launch. The site uses authentication, access controls, database row-level security, protected sessions and HTTPS in production; no internet service can be guaranteed completely secure. Do not send sensitive financial or identity documents through ordinary web forms.</p></section>
     <section id="your-rights"><h2>Your rights and complaints</h2><p>Subject to applicable law, you may request access, rectification, erasure, restriction, portability, or object to processing, and withdraw consent where processing relies on consent. Contact us at <a href="mailto:${escapeXml(siteConfig.business.email)}">${escapeXml(siteConfig.business.email)}</a> and describe your request. You may also contact the Nigeria Data Protection Commission (NDPC), the regulator under the Nigeria Data Protection Act 2023, using its current official complaint channels. Identity verification or legal exceptions may apply.</p></section>
     <section id="children-changes"><h2>Children and changes</h2><p>This website is not directed at children under 18, and we do not knowingly seek their personal information. If you believe a child has submitted information, contact us. We may update this notice; the date above identifies the current draft. Material changes will be posted here.</p></section></article>`;
@@ -1307,7 +1311,7 @@ function renderBlogDetail(html, post) {
     .map(item => `<li><a href="/blog/${encodeURIComponent(item.slug)}.html">${escapeXml(item.title || 'Blog post')}</a></li>`).join('');
   const image = post.featuredImage ? safeMediaUrl(post.featuredImage) : '';
   const tags = Array.isArray(post.tags) ? post.tags : [];
-  const content = `<section class="blog-details pt-120 pb-120" data-post-detail><div class="auto-container"><div class="row"><article class="col-lg-8"><div class="blog-details__meta">${escapeXml(post.author || 'Islandshoreline Properties Ltd')}${post.date ? ` · ${escapeXml(post.date)}` : ''}${post.category ? ` · ${escapeXml(post.category)}` : ''}${tags.length ? ` · ${escapeXml(tags.join(', '))}` : ''}</div><h2 class="blog-details__title">${escapeXml(title)}</h2>${image ? `<img class="ish-post-featured-image" src="${escapeXml(image)}" alt="${escapeXml(title)}">` : ''}${post.excerpt ? `<p>${escapeXml(post.excerpt)}</p>` : ''}<div class="blog-details__content"><div class="blog-details__text-2">${post.body || '<p>Content coming soon.</p>'}</div></div></article><aside class="col-lg-4"><h2 class="h3">Related posts</h2><ul>${related}</ul></aside></div></div></section>`;
+  const content = `<section class="blog-details pt-120 pb-120" data-post-detail><div class="auto-container"><div class="row"><article class="col-lg-8"><div class="blog-details__meta">${escapeXml(normalizeBrandCopy(post.author || siteConfig.brand.name))}${post.date ? ` · ${escapeXml(post.date)}` : ''}${post.category ? ` · ${escapeXml(post.category)}` : ''}${tags.length ? ` · ${escapeXml(tags.join(', '))}` : ''}</div><h2 class="blog-details__title">${escapeXml(title)}</h2>${image ? `<img class="ish-post-featured-image" src="${escapeXml(image)}" alt="${escapeXml(title)}">` : ''}${post.excerpt ? `<p>${escapeXml(post.excerpt)}</p>` : ''}<div class="blog-details__content"><div class="blog-details__text-2">${post.body || '<p>Content coming soon.</p>'}</div></div></article><aside class="col-lg-4"><h2 class="h3">Related posts</h2><ul>${related}</ul></aside></div></div></section>`;
   const pageTitleEnd = html.search(/<\/section>/i) + '</section>'.length;
   const footerStart = html.indexOf('<footer', pageTitleEnd);
   return pageTitleEnd > 0 && footerStart > pageTitleEnd
@@ -1337,6 +1341,15 @@ function renderContactPage(html, req) {
     .replace(/<!-- TODO: add company email -->/gi, '')
     .replace(/<a href="mailto:[^"]+"><span>[^<]*<\/span><\/a>/gi,
       `<a class="ish-business-email" href="mailto:${escapeXml(business.email)}">${escapeXml(business.email)}</a>`);
+  html = html
+    .replace(/(<a[^>]*href=")tel:[^"]+("[^>]*>)[^<]*(<\/a>)/gi,
+      `$1tel:${escapeXml(business.phoneLink)}$2${escapeXml(business.phoneDisplay)}$3`)
+    .replace(/<a class="ish-business-email" href="mailto:[^"]+">[^<]*<\/a>/gi,
+      `<a class="ish-business-email" href="mailto:${escapeXml(business.email)}">${escapeXml(business.email)}</a>`)
+    .replace(/<a class="ish-business-address"[^>]*>[^<]*<\/a>/i,
+      `<a class="ish-business-address" href="https://www.google.com/maps/dir/?api=1&amp;destination=${addressQuery}" target="_blank" rel="noopener noreferrer">${escapeXml(business.address)}</a>`)
+    .replace(/<a class="theme-btn btn-style-one" data-li-map-directions href="#">/i,
+      `<a class="theme-btn btn-style-one" data-li-map-directions href="https://www.google.com/maps/dir/?api=1&amp;destination=${addressQuery}">`);
   const section = `<section class="contact-section pt-120 pb-80"><div class="auto-container"><div class="row"><div class="col-lg-5"><h2 class="h3">Contact Info</h2><p>Our focus is to provide our clients with property investments that meet their aspirations.</p><p>${escapeXml(business.address)}</p><p>Phone: <a href="tel:${escapeXml(business.phoneLink)}">${escapeXml(business.phoneDisplay)}</a></p><p>Email: <a href="mailto:${escapeXml(business.email)}">${escapeXml(business.email)}</a></p><h3 class="h5">Hours</h3><p>Monday to Friday: 8AM - 5PM<br>Weekend: 10AM - 4PM</p></div><div class="col-lg-7"><form id="contact_form" class="ish-enquiry-form ish-contact-form" action="https://api.web3forms.com/submit" method="post" data-web3forms><div class="ish-contact-fields"><label>Full name<input name="name" type="text" placeholder="Your full name" required maxlength="120" autocomplete="name"></label>  <label>Email<input name="email" type="email" placeholder="you@email.invalid" required maxlength="254" autocomplete="email"></label><label>Phone<input name="phone" type="tel" placeholder="${escapeXml(business.phoneDisplay)}" maxlength="40" autocomplete="tel"></label><label>Subject<input name="subject" type="text" placeholder="What is this regarding?" maxlength="200" value="${escapeXml(subject)}"></label><label class="ish-contact-message">Message<textarea name="message" placeholder="How can we help you?" required maxlength="5000"${programTitle ? ` aria-label="Message about ${escapeXml(programTitle)}"` : ''}></textarea></label></div><label class="ish-consent"><input name="privacyConsent" type="checkbox" required><span>I agree to the <a href="/privacy-policy/">Privacy Policy</a> and consent to ISH Properties contacting me about this enquiry.</span></label><input class="ish-honeypot" type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true"><button class="theme-btn btn-style-one" type="submit">Send message</button><p class="ish-form-feedback" role="status" aria-live="polite" tabindex="-1"></p></form></div></div><section class="ish-office-map-section" aria-labelledby="office-map-title"><h2 id="office-map-title" class="h3">Our office</h2><div id="ish-office-map" class="ish-office-map" role="region" aria-label="Map showing the approximate Island Shoreline office area"></div><p class="ish-map-fallback"><span>${escapeXml(business.address)} (map pin shows approximate street area; exact office entrance to be confirmed)</span> <a class="theme-btn btn-style-one" href="https://www.google.com/maps/dir/?api=1&amp;destination=${addressQuery}" target="_blank" rel="noopener noreferrer">Get directions</a></p></section></div></section><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script defer src="/js/contact-map.js"></script>`;
   const pageTitleEnd = html.search(/<\/section>/i) + '</section>'.length;
   const footerStart = html.indexOf('<footer', pageTitleEnd);
@@ -1375,7 +1388,7 @@ function renderListingDetails(html, listing) {
   const locationPrivacy = listing.location_privacy || 'exact';
   const building = listing.buildingDetails || listing.building || {};
   const buildingText = typeof building === 'string' ? building : Object.entries(building).map(([key, value]) => `${key}: ${value}`).join(' · ');
-  const listingUrl = `${(process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '')}/property/${encodeURIComponent(listing.slug || '')}/`;
+  const listingUrl = `${siteConfig.siteUrl.replace(/\/$/, '')}/property/${encodeURIComponent(listing.slug || '')}/`;
   const listingJsonLd = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'RealEstateListing',
@@ -1574,13 +1587,13 @@ app.get('/admin-api/enquiries.csv', (req, res) => {
 });
 
 function sitemapXml(entries) {
-  const siteUrl = (process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '');
+  const siteUrl = siteConfig.siteUrl.replace(/\/$/, '');
   const urls = entries.map(({ path: pagePath, lastmod }) =>
     `<url><loc>${escapeXml(siteUrl + pagePath)}</loc>${lastmod ? `<lastmod>${escapeXml(new Date(lastmod).toISOString())}</lastmod>` : ''}</url>`).join('');
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`;
 }
 app.get('/sitemap.xml', (_req, res) => {
-  const siteUrl = (process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '');
+  const siteUrl = siteConfig.siteUrl.replace(/\/$/, '');
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${escapeXml(siteUrl)}/sitemap-pages.xml</loc></sitemap><sitemap><loc>${escapeXml(siteUrl)}/sitemap-properties.xml</loc></sitemap></sitemapindex>`);
 });
 app.get('/sitemap-pages.xml', (_req, res) => {
@@ -1607,7 +1620,7 @@ app.get('/sitemap-properties.xml', (_req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
   res.type('application/xml').send(sitemapXml(entries));
 });
-app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${(process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '')}/sitemap.xml\n`));
+app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${siteConfig.siteUrl.replace(/\/$/, '')}/sitemap.xml\n`));
 
 function parseCsvRow(line) {
   const values = [];
@@ -1719,9 +1732,46 @@ app.use((req, res, next) => {
 });
 
 function escapeXml(text) { return String(text).replace(/[<>&'"]/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[char]); }
+function normalizeBrandCopy(value) {
+  return String(value || '')
+    .replace(/Island Shoreline Property Ltd/gi, siteConfig.brand.name)
+    .replace(/Islandshoreline Properties Ltd/gi, siteConfig.brand.name)
+    .replace(/Island Shoreline Properties/gi, siteConfig.brand.name)
+    .replace(/ISH Properties/gi, siteConfig.brand.name);
+}
+function normalizePublicBranding(html, requestPath) {
+  const isLegalPage = /^\/(?:privacy-policy|terms-of-use)(?:\/|$)/.test(requestPath);
+  const copyrightLines = [];
+  let normalized = isLegalPage ? html : html.replace(/<p\b(?=[^>]*\bclass=["'][^"']*\bcopyright-text\b)[^>]*>[\s\S]*?<\/p>/gi, match => {
+    const marker = `__ISH_COPYRIGHT_LINE_${copyrightLines.length}__`;
+    copyrightLines.push(match);
+    return marker;
+  });
+  if (!isLegalPage) normalized = normalizeBrandCopy(normalized);
+  normalized = normalized.replace(/<img\b(?=[^>]*\bclass=["'][^"']*\bcircle-text\b)[^>]*>/gi, image =>
+    image.replace(/\s+alt=(["'])[^"']*\1/i, ' alt=""')
+      .replace(/\s+aria-hidden=(["'])[^"']*\1/i, '')
+  ).replace(/(<img\b[^>]*\bclass=["'][^"']*\bcircle-text\b[^>]*>)/gi, image =>
+    /\baria-hidden=/i.test(image) ? image : image.replace(/>$/, ' aria-hidden="true">')
+  );
+  normalized = normalized.replace(/(<img\b[^>]*\balt=["'])[^"']*\blogo\b[^"']*(["'][^>]*>)/gi,
+    `$1${siteConfig.brand.name}$2`);
+  normalized = normalized.replace(/<img\b[^>]*(?:src=["'][^"']*(?:\/logo\.png|\/favicon\.png|ish-properties-logo\.svg)[^"']*)[^>]*>/gi, image => {
+    if (/class=["'][^"']*\bcircle-text\b/i.test(image)) return image;
+    return /\balt=/i.test(image)
+      ? image.replace(/\balt=(["'])[^"']*\1/i, `alt="${escapeXml(siteConfig.brand.name)}"`)
+      : image.replace(/<img\b/i, `<img alt="${escapeXml(siteConfig.brand.name)}"`).replace(/\s+>$/, '>');
+  });
+  copyrightLines.forEach((line, index) => {
+    normalized = normalized.replace(`__ISH_COPYRIGHT_LINE_${index}__`, line);
+  });
+  return normalized;
+}
 function formatPageTitle(title) {
-  const pageName = String(title || 'Home').replace(/\s*\|\s*Island Shoreline Property Ltd$/i, '').trim();
-  const suffix = ' | ISH Properties';
+  const pageName = String(title || 'Home')
+    .replace(/\s*\|\s*(?:ISH Properties|Island Shoreline Property Ltd|Islandshoreline Properties Ltd|Island Shoreline Properties|Island Shoreline Ltd)$/i, '')
+    .trim();
+  const suffix = ` | ${siteConfig.brand.name}`;
   const available = 60 - suffix.length;
   const shortened = pageName.length > available ? `${pageName.slice(0, available - 1).trimEnd()}…` : pageName;
   return `${shortened}${suffix}`;
@@ -1758,15 +1808,17 @@ function renderSidebarContact() {
   return `<section class="mobile-menu-contact" aria-label="Contact information"><h3>Contact Info</h3><p>${escapeXml(business.address)}</p><p><a href="mailto:${escapeXml(business.email)}">${escapeXml(business.email)}</a></p><p><a href="tel:${escapeXml(business.phoneLink)}">${escapeXml(business.phoneDisplay)}</a></p><h4>Work Hours</h4><p>Monday to Friday: 8AM - 5PM<br>Weekend: 10AM - 4PM</p><h4>Follow us</h4><ul class="ish-sidebar-social" aria-label="Social media">${links.map(([label, href, icon]) => `<li><a href="${href}" target="_blank" rel="noopener noreferrer" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></a></li>`).join('')}</ul></section>`;
 }
 function setMeta(html, title, description, image, url, options = {}) {
-  const pageTitle = formatPageTitle(title);
-  const plainDescription = String(description || `Explore ${title || 'ISH Properties'} with ISH Properties.`)
-    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  const metaDescription = plainDescription.length > 155 ? `${plainDescription.slice(0, 152).trimEnd()}...` : plainDescription;
-  const baseUrl = (process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '');
   const requestPath = (() => {
     try { return new URL(url || '/', 'http://localhost').pathname; }
     catch { return '/'; }
   })();
+  const pageTitle = requestPath === '/'
+    ? `${siteConfig.brand.name} | Real Estate in Lagos, Nigeria`
+    : formatPageTitle(title);
+  const plainDescription = normalizeBrandCopy(description || `Explore ${title || siteConfig.brand.name} with ${siteConfig.brand.name}.`)
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const metaDescription = plainDescription.length > 155 ? `${plainDescription.slice(0, 152).trimEnd()}...` : plainDescription;
+  const baseUrl = siteConfig.siteUrl.replace(/\/$/, '');
   const canonicalUrl = `${baseUrl}${requestPath === '/' ? '/' : requestPath}`;
   const defaultImage = new URL(`/og/${brandAssets.defaultShareImage}`, baseUrl).href;
   const imageUrl = (() => {
@@ -1786,9 +1838,10 @@ function setMeta(html, title, description, image, url, options = {}) {
   const imageHeight = options.imageHeight || 630;
   const imageAlt = options.imageAlt || (requestPath.startsWith('/property/')
     ? `${title} property listing`
-    : 'ISH Properties — Island Shoreline real estate');
+    : `${siteConfig.brand.name} — Real Estate in Lagos, Nigeria`);
   const publicConfig = JSON.stringify({
     siteUrl: baseUrl,
+    brand: siteConfig.brand,
     analytics: { gtmId: process.env.GTM_ID || siteConfig.analytics.gtmId },
     business: siteConfig.business,
     integrations: {
@@ -1831,7 +1884,7 @@ function setMeta(html, title, description, image, url, options = {}) {
   const additions = [
     `<meta name="description" content="${escapeXml(metaDescription)}">`,
     `<link rel="canonical" href="${escapeXml(canonicalUrl)}">`,
-    '<meta property="og:site_name" content="ISH Properties">',
+    `<meta property="og:site_name" content="${escapeXml(siteConfig.brand.name)}">`,
     '<meta property="og:locale" content="en_NG">',
     `<meta property="og:title" content="${escapeXml(pageTitle)}">`,
     `<meta property="og:description" content="${escapeXml(metaDescription)}">`,
@@ -1855,8 +1908,9 @@ function setMeta(html, title, description, image, url, options = {}) {
       {
         '@type': ['RealEstateAgent', 'Organization', 'LocalBusiness'],
         '@id': `${baseUrl}/#organization`,
-        name: siteConfig.business.name,
-        alternateName: siteConfig.business.brand,
+        name: siteConfig.brand.name,
+        alternateName: siteConfig.brand.alternateNames,
+        legalName: siteConfig.brand.legalName,
         url: baseUrl,
         logo: {
           '@type': 'ImageObject',
@@ -1894,11 +1948,12 @@ function setMeta(html, title, description, image, url, options = {}) {
         }],
         sameAs: siteConfig.business.socials,
       },
-      {
+      ...(requestPath === '/' ? [{
         '@type': 'WebSite',
         '@id': `${baseUrl}/#website`,
-        url: baseUrl,
-        name: 'Island Shoreline Property Ltd',
+        url: `${baseUrl}/`,
+        name: siteConfig.brand.name,
+        alternateName: siteConfig.brand.alternateNames,
         publisher: { '@id': `${baseUrl}/#organization` },
         inLanguage: 'en-NG',
         potentialAction: {
@@ -1906,14 +1961,14 @@ function setMeta(html, title, description, image, url, options = {}) {
           target: `${baseUrl}/grid-layout/?q={search_term_string}`,
           'query-input': 'required name=search_term_string'
         }
-      },
+      }] : []),
       {
         '@type': 'WebPage',
         '@id': `${canonicalUrl}#webpage`,
         url: canonicalUrl,
         name: pageTitle,
-        description: description || '',
-        isPartOf: { '@id': `${baseUrl}/#website` },
+        description: normalizeBrandCopy(description || ''),
+        ...(requestPath === '/' ? { isPartOf: { '@id': `${baseUrl}/#website` } } : {}),
         about: { '@id': `${baseUrl}/#organization` },
         inLanguage: 'en-NG'
       }
@@ -1958,8 +2013,9 @@ function setMeta(html, title, description, image, url, options = {}) {
   else html = html.replace(/<html\b([^>]*)>/i, '<html$1 lang="en-NG">');
   html = html.replace(/<link\b(?=[^>]*\brel=["'][^"']*(?:icon|manifest)[^"']*["'])[^>]*>/gi, '')
     .replace(/<meta\b(?=[^>]*\bname=["']theme-color["'])[^>]*>/gi, '');
+  html = normalizePublicBranding(html, requestPath);
   html = html.replace(/<head>/i, `<head><base href="/"><link rel="stylesheet" href="/css/site-enhancements.css?v=${siteEnhancementsVersion}"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><meta name="theme-color" content="${brandAssets.themeColor}">`);
-  html = html.replace(/<\/head>/i, `<script>window.ISH_SITE_CONFIG=${publicConfig};</script><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script><script defer src="/config.js"></script><script defer src="/js/supabase-client.js"></script><script defer src="/js/listings-data.js"></script><script defer src="/js/brochures-data.js"></script></head>`);
+  html = html.replace(/<\/head>/i, `<script>window.ISH_SITE_CONFIG=${publicConfig};</script><script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script><script defer src="/config.js"></script><script defer src="/js/supabase-storage-url.js?v=20261202"></script><script defer src="/js/supabase-client.js"></script><script defer src="/js/listings-data.js"></script><script defer src="/js/brochures-data.js"></script></head>`);
   html = html.replace(/<!-- TODO: add company email -->/gi,
     `<div class="list-info"><span>Email: </span><a class="ish-business-email" href="mailto:${escapeXml(siteConfig.business.email)}">${escapeXml(siteConfig.business.email)}</a></div>`);
   html = html.replace(/(<div class="list-info"><span>(?:Phone|Mobile):\s*<\/span>)<a href="tel:[^"]+">[^<]*<\/a>/gi,
@@ -2115,7 +2171,7 @@ app.get(['/blog/:slug', '/blog/:slug.html'], (req, res, next) => {
         description: String(post.excerpt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
         author: { '@type': 'Organization', name: post.author || siteConfig.business.name },
         datePublished: post.publishAt || post.date || undefined,
-        image: new URL(shareImage || `/og/${brandAssets.defaultShareImage}`, process.env.SITE_URL || siteConfig.siteUrl).href,
+        image: new URL(shareImage || `/og/${brandAssets.defaultShareImage}`, siteConfig.siteUrl).href,
         mainEntityOfPage: currentUrl(req)
       }).replace(/</g, '\\u003c');
       rendered = rendered.replace('</head>', `<script type="application/ld+json">${article}</script></head>`);

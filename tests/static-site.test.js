@@ -37,6 +37,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const secretSentinel = 'STATIC_BUILD_SECRET_SENTINEL';
   const previousWeb3Key = process.env.WEB3FORMS_ACCESS_KEY;
   const previousServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const previousSupabaseUrl = process.env.SUPABASE_URL;
+  const previousSupabaseAnonKey = process.env.SUPABASE_ANON_KEY;
   const previousGeoapifyPublicKey = process.env.GEOAPIFY_PUBLIC_API_KEY;
   const originalLog = console.log;
   const buildLogs = [];
@@ -56,6 +58,10 @@ test('Cloudflare export renders the current pages and static deployment data', a
     else process.env.WEB3FORMS_ACCESS_KEY = previousWeb3Key;
     if (previousServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previousServiceRoleKey;
+    if (previousSupabaseUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previousSupabaseUrl;
+    if (previousSupabaseAnonKey === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = previousSupabaseAnonKey;
     if (previousGeoapifyPublicKey === undefined) delete process.env.GEOAPIFY_PUBLIC_API_KEY;
     else process.env.GEOAPIFY_PUBLIC_API_KEY = previousGeoapifyPublicKey;
   }
@@ -65,13 +71,16 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const about = fs.readFileSync(path.join(output, 'page-about.html'), 'utf8');
   const contact = fs.readFileSync(path.join(output, 'page-contact.html'), 'utf8');
   const routes = JSON.parse(fs.readFileSync(path.join(output, 'ish-static-routes.json'), 'utf8'));
+  const redirectRules = JSON.parse(fs.readFileSync(path.join(output, 'ish-redirect-map.json'), 'utf8'));
   const api = JSON.parse(fs.readFileSync(path.join(output, 'ish-static-api.json'), 'utf8'));
   const config = fs.readFileSync(path.join(output, 'config.js'), 'utf8');
   const headers = fs.readFileSync(path.join(output, '_headers'), 'utf8');
   const robots = fs.readFileSync(path.join(output, 'robots.txt'), 'utf8');
+  const sitemap = fs.readFileSync(path.join(output, 'sitemap.xml'), 'utf8');
+  const notFound = fs.readFileSync(path.join(output, '404.html'), 'utf8');
   const version = fs.readFileSync(path.join(output, 'version.txt'), 'utf8').trim();
 
-  assert.match(home, /Home \| ISH Properties/);
+  assert.match(home, /Island Shoreline Ltd \| Real Estate in Lagos, Nigeria/);
   assert.match(home, />Listings</);
   assert.match(home, /<a href="\/brochures\/">Brochures<\/a>/);
   assert.match(home, />Citizenship</);
@@ -93,6 +102,54 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(routes.routes['/brochures/'], '/brochures.html');
   assert.equal(routes.routes['/contact/'], '/page-contact.html');
   assert.equal(routes.routes['/citizenship/dominica/'], '/routes/citizenship/dominica.html');
+  assert.ok(redirectRules.some(rule =>
+    rule.source === '/location/victoria-island-lagos/' &&
+    rule.destination === '/grid-layout/?q=victoria%20island%20lagos' &&
+    rule.status === 301
+  ));
+  assert.ok(redirectRules.some(rule =>
+    rule.source === '/wp-sitemap.xml' && rule.destination === '/sitemap.xml' && rule.status === 301
+  ));
+  assert.match(fs.readFileSync(path.join(output, '_redirects'), 'utf8'), /\/category\/\* \/blog\/ 301/);
+  const { __test__: workerTest } = await import('../worker/index.mjs');
+  for (const rule of redirectRules.filter(item => item.status === 301)) {
+    const source = rule.source.replace(/\*/g, 'sample');
+    const sourceUrl = new URL(source, 'https://islandshoreline.org');
+    const resolved = workerTest.resolveLegacyRedirect(redirectRules, sourceUrl);
+    assert.ok(resolved, `Missing Worker redirect for ${rule.source}`);
+    assert.equal(resolved.status, 301, `Unexpected redirect status for ${rule.source}`);
+    const targetUrl = workerTest.redirectLocation(resolved, sourceUrl);
+    assert.equal(workerTest.resolveLegacyRedirect(redirectRules, targetUrl), null,
+      `Redirect chain from ${rule.source} to ${targetUrl.pathname}`);
+    const routeTarget = routes.routes[targetUrl.pathname] || targetUrl.pathname;
+    const targetFile = path.resolve(output, decodeURIComponent(routeTarget).replace(/^\/+/, ''));
+    if (/^\/property\/[a-z0-9-]+\/?$/i.test(targetUrl.pathname)) {
+      assert.match(
+        fs.readFileSync(path.join(root, 'data', 'redirect-map.csv'), 'utf8'),
+        new RegExp(`"${targetUrl.pathname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)
+      );
+      continue;
+    }
+    assert.equal(
+      fs.existsSync(targetFile) && fs.statSync(targetFile).isFile(),
+      true,
+      `${rule.source} points to a non-live target ${targetUrl.pathname}`
+    );
+  }
+  assert.ok(redirectRules.some(rule => rule.source === '/category/*' && rule.destination === '/blog/'));
+  const locationSource = new URL(
+    '/location/victoria-island-lagos/?utm_source=legacy',
+    'https://islandshoreline.org'
+  );
+  const locationTarget = workerTest.redirectLocation(
+    workerTest.resolveLegacyRedirect(redirectRules, locationSource),
+    locationSource
+  );
+  assert.equal(locationTarget.searchParams.get('q'), 'victoria island lagos');
+  assert.equal(locationTarget.searchParams.get('utm_source'), 'legacy');
+  assert.match(home, /"@type":\["RealEstateAgent","Organization","LocalBusiness"\]/);
+  assert.match(home, /"logo":\{/);
+  assert.match(home, /"sameAs":\[/);
   assert.equal(routes.routes['/property.html'], '/property.html');
   assert.equal(Array.isArray(api['/api/public/posts']), true);
   assert.equal(api['/api/public/settings'].logo, '/assets/images/logo.png');
@@ -205,8 +262,13 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.doesNotMatch(publicListingsEngine, /api\.geoapify\.com|photon\.komoot\.io/);
   assert.doesNotMatch(`${home}\n${about}\n${config}`, /api\.geoapify\.com|photon\.komoot\.io/);
   assert.match(headers, /\/admin-api\/\*[\s\S]*?https:\/\/api\.geoapify\.com/);
+  assert.match(headers, /connect-src[^;]*https:\/\/\*\.supabase\.co/);
   assert.doesNotMatch(headers.split('/admin-api/*')[0], /api\.geoapify\.com/);
   assert.match(robots, /Disallow: \/admin-api\//);
+  assert.match(robots, /Sitemap: https:\/\/islandshoreline\.org\/sitemap\.xml/);
+  assert.match(sitemap, /https:\/\/islandshoreline\.org\//);
+  assert.doesNotMatch(sitemap, /\/admin-api\/|\/admin\//);
+  assert.match(notFound, /name="robots" content="noindex, nofollow"/);
   assert.equal(version, buildCommit);
   assert.match(version, /^[a-f0-9]{40}$/i);
   assert.equal(fs.existsSync(path.join(output, 'server')), false);
@@ -218,21 +280,21 @@ test('Cloudflare export renders the current pages and static deployment data', a
 test('Cloudflare build rejects missing and placeholder Supabase configuration', async () => {
   await assert.rejects(
     buildStaticSite({ url: '', anonKey: '' }),
-    /Invalid Supabase URL in public\/config\.js/
+    /Invalid build variable SUPABASE_URL/
   );
   assert.throws(
     () => validateSupabaseConfig({
       url: 'https://YOUR_PROJECT_REF.supabase.co',
       anonKey: 'YOUR_SUPABASE_ANON_KEY'
     }),
-    /Invalid Supabase URL in public\/config\.js/
+    /Invalid build variable SUPABASE_URL/
   );
   assert.throws(
     () => validateSupabaseConfig({
       url: 'https://project-ref.supabase.co',
       anonKey: 'YOUR_SUPABASE_ANON_KEY'
     }),
-    /Invalid Supabase publishable key in public\/config\.js/
+    /Invalid build variable SUPABASE_ANON_KEY/
   );
   assert.throws(
     () => validateSupabaseConfig({
@@ -253,6 +315,34 @@ test('Cloudflare build rejects missing and placeholder Supabase configuration', 
     }),
     /never a secret, service_role, or private key/
   );
+});
+
+test('Cloudflare build requires Supabase build variable names and never prints values', async () => {
+  const previousSupabaseUrl = process.env.SUPABASE_URL;
+  const previousSupabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+  const previousGeoapifyPublicKey = process.env.GEOAPIFY_PUBLIC_API_KEY;
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_ANON_KEY;
+  delete process.env.GEOAPIFY_PUBLIC_API_KEY;
+  try {
+    await assert.rejects(
+      buildStaticSite(undefined, output),
+      error => {
+        assert.match(error.message, /SUPABASE_URL/);
+        assert.match(error.message, /SUPABASE_ANON_KEY/);
+        assert.match(error.message, /GEOAPIFY_PUBLIC_API_KEY/);
+        assert.doesNotMatch(error.message, /sb_publishable_|https:\/\/.*supabase\.co/);
+        return true;
+      }
+    );
+  } finally {
+    if (previousSupabaseUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previousSupabaseUrl;
+    if (previousSupabaseAnonKey === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = previousSupabaseAnonKey;
+    if (previousGeoapifyPublicKey === undefined) delete process.env.GEOAPIFY_PUBLIC_API_KEY;
+    else process.env.GEOAPIFY_PUBLIC_API_KEY = previousGeoapifyPublicKey;
+  }
 });
 
 test('Cloudflare build requires the public Geoapify build variable without exposing its value', async () => {
@@ -334,7 +424,12 @@ test('Netlify and Vercel output configuration points at the matching build direc
   const wrangler = JSON.parse(fs.readFileSync(path.join(root, 'wrangler.jsonc'), 'utf8'));
   const headers = fs.readFileSync(path.join(output, '_headers'), 'utf8');
   const redirects = fs.readFileSync(path.join(output, '_redirects'), 'utf8');
+  const brochurePage = fs.readFileSync(path.join(output, 'brochures.html'), 'utf8');
+  const dashboardPage = fs.readFileSync(path.join(output, 'admin-api', 'dashboard.html'), 'utf8');
 
+  assert.ok(fs.existsSync(path.join(output, 'assets', 'js', 'supabase-storage-url.js')));
+  assert.match(brochurePage, /\/js\/supabase-storage-url\.js\?v=/);
+  assert.match(dashboardPage, /\/js\/supabase-storage-url\.js\?v=/);
   assert.equal(packageConfig.scripts.build, 'npm run build:cloudflare');
   assert.equal(packageConfig.scripts['build:icons'], 'node scripts/generate-brand-assets.js');
   assert.equal(packageConfig.scripts['build:cloudflare'], 'npm run build:icons && node scripts/build-static-site.js cloudflare-site');
@@ -347,7 +442,7 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.equal(vercel.outputDirectory, 'cloudflare-site');
   assert.equal(wrangler.keep_vars, true);
   assert.deepEqual(Object.keys(wrangler.vars || {}).sort(), [
-    'SITE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_URL', 'WEB3FORMS_ACCESS_KEY'
+    'SITE_URL', 'WEB3FORMS_ACCESS_KEY'
   ]);
   assert.equal(wrangler.env, undefined);
   assert.match(config, /\[context\.deploy-preview\.headers\.values\][\s\S]*?X-Robots-Tag = "noindex, nofollow"/);
@@ -361,5 +456,5 @@ test('Netlify and Vercel output configuration points at the matching build direc
   assert.match(headers, /\/admin-api\/\*[\s\S]*?worker-src 'self' blob: https:\/\/cdn\.jsdelivr\.net/);
   assert.match(headers, /connect-src[^\n]*https:\/\/\*\.supabase\.co/);
   assert.match(headers, /\/admin-api\/\*[\s\S]*?connect-src 'self' https:\/\/\*\.supabase\.co/);
-  assert.match(redirects, /\/about\/ \/page-about\.html 301/);
+  assert.match(redirects, /\/about \/about\/ 301/);
 });

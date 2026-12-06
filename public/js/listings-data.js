@@ -9,14 +9,53 @@
   ].join(',');
   const PROPERTY_COLUMNS = `${CARD_COLUMNS},description,updated_at`;
 
+  function logRequestFailure(endpoint, error) {
+    const config = window.ISH_SUPABASE_CONFIG || {};
+    const key = typeof config.anonKey === 'string' ? config.anonKey : '';
+    const getErrorDetails = window.ISHSupabase && window.ISHSupabase.authErrorDetails;
+    const details = getErrorDetails
+      ? getErrorDetails(error)
+      : {
+        status: Number(error && error.status) || null,
+        code: typeof (error && error.code) === 'string' &&
+          /^(?:PGRST\d{3}|[0-9A-Z]{5})$/.test(error.code) ? error.code : null,
+        message: String(error && error.message || 'Request failed')
+          .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+          .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
+          .replace(/\bsb_(?:publishable|secret)_[A-Za-z0-9_-]+\b/gi, '[redacted]')
+          .replace(/([?&](?:code|access_token|refresh_token|id_token|token|apikey|key)=)[^&\s]+/gi, '$1[redacted]')
+          .replace(/\b(access[_ -]?token|refresh[_ -]?token|id[_ -]?token|api[_ -]?key|authorization|cookie|code)\s*[:=]\s*["']?[^"',;\s]+/gi, '$1=[redacted]')
+      };
+    const baseUrl = String(config.url || '').replace(/\/+$/, '');
+    const url = /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(baseUrl)
+      ? `${baseUrl}/rest/v1/${endpoint}`
+      : '(Supabase URL unavailable)';
+    console.error('[Listings] Supabase request failed', {
+      keyPresent: Boolean(key),
+      keyLength: key.length,
+      url,
+      status: details.status,
+      code: details.code,
+      message: details.message
+    });
+  }
+
   function mapListing(row) {
-    const images = Array.isArray(row.images) ? row.images.filter(value => {
+    const config = window.ISH_SUPABASE_CONFIG;
+    const images = Array.isArray(row.images) ? row.images.map(value => {
       try {
-        return ['https:', 'http:'].includes(new URL(String(value), location.origin).protocol);
+        const url = new URL(String(value), location.origin);
+        if (!['https:', 'http:'].includes(url.protocol)) return '';
+        if (config?.url && url.origin === new URL(config.url).origin) {
+          return window.IshSupabaseStorageUrl.publicObjectUrlFromUrl(
+            config.url, 'listing-images', url.href
+          );
+        }
+        return url.href;
       } catch {
-        return false;
+        return '';
       }
-    }) : [];
+    }).filter(Boolean) : [];
     return {
       ...row,
       images,
@@ -84,8 +123,18 @@
     let query = client.from('listings_public').select(CARD_COLUMNS, { count: 'exact' }).eq('status', 'published');
     query = applyFilters(query, options.filters || {});
     query = applySort(query, options.sort || 'newest');
-    const { data, error, count } = await query.range(start, start + pageSize - 1);
-    if (error) throw new Error('Listings could not be loaded. Please try again later.');
+    let response;
+    try {
+      response = await query.range(start, start + pageSize - 1);
+    } catch (error) {
+      logRequestFailure('listings_public', error);
+      throw new Error('Listings could not be loaded. Please try again later.');
+    }
+    const { data, error, count } = response;
+    if (error) {
+      logRequestFailure('listings_public', error);
+      throw new Error('Listings could not be loaded. Please try again later.');
+    }
     return { listings: (data || []).map(mapListing), count: count || 0 };
   }
 
@@ -103,20 +152,38 @@
 
   async function getListingBySlug(slug) {
     if (!slug) return null;
-    const { data, error } = await window.ISHSupabase.getClient()
-      .from('listings_public')
-      .select(PROPERTY_COLUMNS)
-      .eq('slug', slug)
-      .eq('status', 'published')
-      .maybeSingle();
-    if (error) throw new Error('Property details could not be loaded. Please try again later.');
-    return data ? mapListing(data) : null;
+    try {
+      const { data, error } = await window.ISHSupabase.getClient()
+        .from('listings_public')
+        .select(PROPERTY_COLUMNS)
+        .eq('slug', slug)
+        .eq('status', 'published')
+        .maybeSingle();
+      if (error) {
+        logRequestFailure('listings_public', error);
+        throw new Error('Property details could not be loaded. Please try again later.');
+      }
+      return data ? mapListing(data) : null;
+    } catch (error) {
+      if (error.message === 'Property details could not be loaded. Please try again later.') throw error;
+      logRequestFailure('listings_public', error);
+      throw new Error('Property details could not be loaded. Please try again later.');
+    }
   }
 
   async function getListingFacets() {
-    const { data, error } = await window.ISHSupabase.getClient().rpc('get_listing_facets');
-    if (error) throw new Error('Listing filters could not be loaded. Please try again later.');
-    return data || { types: [], categories: [], amenities: [], features: [] };
+    try {
+      const { data, error } = await window.ISHSupabase.getClient().rpc('get_listing_facets');
+      if (error) {
+        logRequestFailure('rpc/get_listing_facets', error);
+        throw new Error('Listing filters could not be loaded. Please try again later.');
+      }
+      return data || { types: [], categories: [], amenities: [], features: [] };
+    } catch (error) {
+      if (error.message === 'Listing filters could not be loaded. Please try again later.') throw error;
+      logRequestFailure('rpc/get_listing_facets', error);
+      throw new Error('Listing filters could not be loaded. Please try again later.');
+    }
   }
 
   window.ListingsData = { getListings, getAllListings, getListingBySlug, getListingFacets, mapListing };

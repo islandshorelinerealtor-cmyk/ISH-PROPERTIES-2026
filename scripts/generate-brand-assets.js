@@ -7,6 +7,7 @@ const publicDirectory = path.join(root, 'public');
 const imagesDirectory = path.join(publicDirectory, 'images');
 const outputDirectory = path.join(publicDirectory, 'og');
 const brandAssets = require('../data/brand-assets.json');
+const siteConfig = require('../data/site-config.json');
 const themeColor = brandAssets.themeColor;
 const warmWhite = '#fffdf8';
 const logoPath = path.join(imagesDirectory, 'ish-properties-logo.svg');
@@ -119,7 +120,7 @@ async function main() {
   await buildShareImage();
 
   fs.writeFileSync(path.join(publicDirectory, 'site.webmanifest'), `${JSON.stringify({
-    name: 'ISH Properties',
+    name: siteConfig.brand.name,
     short_name: 'ISH',
     start_url: '/',
     display: 'browser',

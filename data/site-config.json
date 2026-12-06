@@ -1,11 +1,18 @@
 {
   "siteUrl": "https://islandshoreline.org",
+  "brand": {
+    "name": "Island Shoreline Ltd",
+    "alternateNames": [
+      "ISH Properties",
+      "Island Shoreline"
+    ],
+    "legalName": "Island Shoreline Property Ltd"
+  },
   "analytics": {
     "gtmId": ""
   },
   "business": {
-    "name": "Island Shoreline Property Ltd",
-    "brand": "ISH Properties",
+    "name": "Island Shoreline Ltd",
     "email": "info@ishproperties.com.ng",
     "phoneDisplay": "0909 171 7821",
     "phoneLink": "+2349091717821",

@@ -1,5 +1,7 @@
 const PUBLIC_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com";
 const PRODUCTION_SITE_URL = 'https://islandshoreline.org';
+const BRAND_NAME = 'Island Shoreline Ltd';
+let cachedRedirectRules;
 const LISTING_COLUMNS = [
   'id', 'slug', 'title', 'excerpt', 'description', 'price', 'beds', 'baths',
   'half_baths', 'area_sqft', 'area', 'lot_size', 'floors', 'type', 'category', 'labels',
@@ -12,14 +14,19 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character =>
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 
-function mapListing(row) {
-  const images = Array.isArray(row.images) ? row.images.filter(value => {
+function mapListing(row, config) {
+  const images = Array.isArray(row.images) ? row.images.map(value => {
     try {
-      return new URL(String(value)).protocol === 'https:';
+      const url = new URL(String(value));
+      if (url.protocol !== 'https:') return '';
+      if (url.origin === new URL(config.url).origin) {
+        return storageUrls.publicObjectUrlFromUrl(config.url, 'listing-images', url.href);
+      }
+      return url.href;
     } catch {
-      return false;
+      return '';
     }
-  }) : [];
+  }).filter(Boolean) : [];
   return {
     ...row,
     halfBaths: row.half_baths,
@@ -69,18 +76,9 @@ async function getPublishedListing(config, slug) {
   return rows[0] || null;
 }
 
-function encodeStoragePath(value) {
-  return String(value || '').split('/').map(encodeURIComponent).join('/');
-}
+import '../public/js/supabase-storage-url.js';
 
-function normalizeSignedStorageUrl(signedUrl, supabaseUrl) {
-  const url = new URL(signedUrl, supabaseUrl);
-  if (url.origin !== new URL(supabaseUrl).origin) throw new Error('Invalid signed storage URL.');
-  const objectPath = url.pathname.match(/^\/(?:storage\/v1\/)?object\/(.+)$/);
-  if (!objectPath) throw new Error('Invalid signed storage URL.');
-  url.pathname = `/storage/v1/object/${objectPath[1]}`;
-  return url.href;
-}
+const storageUrls = globalThis.IshSupabaseStorageUrl;
 
 function brochureDownloadName(title) {
   const base = String(title || 'Brochure').normalize('NFKC')
@@ -133,10 +131,15 @@ async function serveBrochureFile(config, request, id) {
   }
 
   const download = new URL(request.url).searchParams.get('download') === '1';
-  const signPath = `/storage/v1/object/sign/brochures/${encodeStoragePath(brochure.file_path)}`;
+  let signUrl;
+  try {
+    signUrl = storageUrls.buildObjectUrl(config.url, 'brochures', brochure.file_path, 'sign');
+  } catch {
+    return brochureFileError(404, 'This brochure file is no longer available.');
+  }
   let signedResponse;
   try {
-    signedResponse = await fetch(`${config.url}${signPath}`, {
+    signedResponse = await fetch(signUrl, {
       method: 'POST',
       headers: {
         apikey: config.anonKey,
@@ -170,10 +173,12 @@ async function serveBrochureFile(config, request, id) {
     return brochureFileError(503, 'This brochure is temporarily unavailable. Please try again later.');
   }
   try {
+    const signedUrl = new URL(storageUrls.normalizeObjectUrl(config.url, signedData.signedURL));
+    if (download) signedUrl.searchParams.set('download', brochureDownloadName(brochure.title));
     return new Response(null, {
       status: 302,
       headers: {
-        Location: normalizeSignedStorageUrl(signedData.signedURL, config.url),
+        Location: signedUrl.href,
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer'
       }
@@ -229,14 +234,14 @@ async function serveApi(request, env, pathname) {
     if (!config) return Response.json({ error: 'Property service is not configured.' }, { status: 503 });
     try {
       if (pathname === '/api/public/listings') {
-        return Response.json((await getPublishedListings(config)).map(mapListing), {
+        return Response.json((await getPublishedListings(config)).map(row => mapListing(row, config)), {
           headers: { 'Cache-Control': 'public, max-age=60' }
         });
       }
       const slug = pathname.split('/').pop();
       const listing = await getPublishedListing(config, slug);
       return listing
-        ? Response.json(mapListing(listing), { headers: { 'Cache-Control': 'public, max-age=60' } })
+        ? Response.json(mapListing(listing, config), { headers: { 'Cache-Control': 'public, max-age=60' } })
         : Response.json({ error: 'Listing not found.' }, { status: 404 });
     } catch {
       return Response.json({ error: 'Listings could not be loaded.' }, { status: 503 });
@@ -260,15 +265,15 @@ async function serveApi(request, env, pathname) {
 
 function propertyMetadata(html, listing, requestUrl, brandAssets) {
   const rawTitle = String(listing.title || 'Property details');
-  const titleSuffix = ' | ISH Properties';
+  const titleSuffix = ` | ${BRAND_NAME}`;
   const title = rawTitle.length + titleSuffix.length > 60
     ? `${rawTitle.slice(0, 59 - titleSuffix.length).trimEnd()}…`
     : rawTitle;
   const pageTitle = `${title}${titleSuffix}`;
-  const description = String(listing.description || listing.excerpt || 'View this property listing from ISH Properties in Nigeria.')
+  const description = String(listing.description || listing.excerpt || `View this property listing from ${BRAND_NAME} in Nigeria.`)
     .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const metaDescription = description.length > 155 ? `${description.slice(0, 152).trimEnd()}...` : description;
-  const siteUrl = requestUrl.origin;
+  const siteUrl = PRODUCTION_SITE_URL;
   const defaultImage = new URL(`/og/${brandAssets.defaultShareImage}`, siteUrl).href;
   const image = (listing.images || []).find(value => {
     try {
@@ -309,7 +314,7 @@ function propertyMetadata(html, listing, requestUrl, brandAssets) {
     `<title>${escapeHtml(pageTitle)}</title>`,
     `<meta name="description" content="${escapeHtml(metaDescription)}">`,
     `<link rel="canonical" href="${escapeHtml(canonical)}">`,
-    `<meta property="og:site_name" content="ISH Properties">`,
+    `<meta property="og:site_name" content="${BRAND_NAME}">`,
     `<meta property="og:locale" content="en_NG">`,
     `<meta property="og:title" content="${escapeHtml(pageTitle)}">`,
     `<meta property="og:description" content="${escapeHtml(metaDescription)}">`,
@@ -406,7 +411,6 @@ async function servePropertySitemap(request, env) {
 
 function getSiteOrigin(request, env) {
   const requestUrl = new URL(request.url);
-  if (requestUrl.hostname.endsWith('.workers.dev')) return requestUrl.origin;
   const configuredUrl = new URL(env.SITE_URL || PRODUCTION_SITE_URL);
   if (!['http:', 'https:'].includes(configuredUrl.protocol)) {
     throw new Error('SITE_URL must use HTTP or HTTPS.');
@@ -414,22 +418,138 @@ function getSiteOrigin(request, env) {
   return configuredUrl.origin;
 }
 
+async function getRedirectRules(request, env) {
+  if (cachedRedirectRules) return cachedRedirectRules;
+  let response;
+  try {
+    response = await env.ASSETS.fetch(new Request(new URL('/ish-redirect-map.json', request.url)));
+  } catch (error) {
+    console.error('[redirect-map] Could not load the static redirect map.', {
+      name: error && error.name || 'Error',
+      message: String(error && error.message || 'Asset request failed')
+    });
+    cachedRedirectRules = [];
+    return cachedRedirectRules;
+  }
+  if (!response.ok) {
+    console.error('[redirect-map] Static redirect map is unavailable.', { status: response.status });
+    cachedRedirectRules = [];
+    return cachedRedirectRules;
+  }
+  const rules = await response.json();
+  if (!Array.isArray(rules)) throw new Error('The static redirect map is invalid.');
+  cachedRedirectRules = rules;
+  return cachedRedirectRules;
+}
+
+function redirectPathMatches(pattern, pathname) {
+  if (!pattern.includes('*')) return pattern.toLowerCase() === pathname.toLowerCase();
+  const expression = pattern
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*');
+  return new RegExp(`^${expression}$`, 'i').test(pathname);
+}
+
+function redirectRuleMatches(rule, url) {
+  const [patternPath, patternQuery] = rule.source.split('?', 2);
+  if (!redirectPathMatches(patternPath, url.pathname)) return false;
+  if (!patternQuery) return true;
+  const expected = new URLSearchParams(patternQuery);
+  for (const [name, value] of expected) {
+    const actualValues = url.searchParams.getAll(name);
+    if (!actualValues.length || (value !== '*' && !actualValues.includes(value))) return false;
+  }
+  return true;
+}
+
+function resolveLegacyRedirect(rules, url, matchType = 'all') {
+  return rules
+    .filter(rule => {
+      const isPattern = rule.source.includes('*');
+      return (matchType === 'all' || (matchType === 'patterns' ? isPattern : !isPattern)) &&
+        redirectRuleMatches(rule, url);
+    })
+    .sort((left, right) => right.source.length - left.source.length)[0] || null;
+}
+
+function redirectLocation(rule, url) {
+  const target = new URL(rule.destination, url.origin);
+  if (target.origin !== url.origin) throw new Error('Redirect destinations must stay on the site origin.');
+  const ignoredParameters = new Set(['p', 'page_id', 'preview', 'amp']);
+  for (const [name, value] of url.searchParams) {
+    if (!ignoredParameters.has(name) && !target.searchParams.has(name)) {
+      target.searchParams.append(name, value);
+    }
+  }
+  return target;
+}
+
+async function redirectLegacyUpload(request, env) {
+  const url = new URL(request.url);
+  const prefix = '/wp-content/uploads/';
+  if (!url.pathname.toLowerCase().startsWith(prefix)) return null;
+  let segments;
+  try {
+    segments = decodeURIComponent(url.pathname.slice(prefix.length)).split('/');
+  } catch {
+    return null;
+  }
+  if (!segments.length || segments.some(segment => !segment || segment === '.' || segment === '..')) return null;
+  const basename = segments[segments.length - 1];
+  const encodedName = encodeURIComponent(basename);
+  const encodedPath = segments.map(encodeURIComponent).join('/');
+  const candidates = [
+    `/assets/uploads/${encodedPath}`,
+    `/assets/documents/${encodedName}`,
+    `/assets/images/${encodedName}`
+  ];
+  for (const candidate of candidates) {
+    const response = await env.ASSETS.fetch(new Request(new URL(candidate, url.origin)));
+    if (!response.ok) continue;
+    const destination = new URL(candidate, url.origin);
+    destination.search = url.search;
+    return Response.redirect(destination, 301);
+  }
+  return null;
+}
+
+async function applyLegacyRedirect(request, env) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+  const url = new URL(request.url);
+  const rules = await getRedirectRules(request, env);
+  const exactRule = resolveLegacyRedirect(rules, url, 'exact');
+  if (exactRule) {
+    if (exactRule.status === 410) {
+      return new Response('This page is no longer available.', {
+        status: 410,
+        headers: { 'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': 'noindex, nofollow' }
+      });
+    }
+    return Response.redirect(redirectLocation(exactRule, url), 301);
+  }
+  const uploadRedirect = await redirectLegacyUpload(request, env);
+  if (uploadRedirect) return uploadRedirect;
+  const patternRule = resolveLegacyRedirect(rules, url, 'patterns');
+  if (!patternRule) return null;
+  if (patternRule.status === 410) {
+    return new Response('This page is no longer available.', {
+      status: 410,
+      headers: { 'Cache-Control': 'public, max-age=3600', 'X-Robots-Tag': 'noindex, nofollow' }
+    });
+  }
+  return Response.redirect(redirectLocation(patternRule, url), 301);
+}
+
 async function rewriteRequestOrigin(response, request, pathname, env) {
   const contentType = response.headers.get('Content-Type') || '';
   if (!contentType.includes('text/html') && pathname !== '/robots.txt') return response;
-  const origin = getSiteOrigin(request, env);
   let body = await response.text();
-  const sourceOrigins = new Set([
-    PRODUCTION_SITE_URL,
-    'https://www.islandshoreline.org',
-    env.SITE_URL ? new URL(env.SITE_URL).origin : ''
-  ]);
-  for (const source of sourceOrigins) {
-    if (!source) continue;
-    body = body.replaceAll(source, origin);
-  }
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
+  if (pathname === '/contact/' || pathname === '/contact.html' || pathname === '/page-contact.html') {
+    headers.set('Content-Security-Policy-Report-Only',
+      PUBLIC_CSP.replace("frame-src 'self'", "frame-src 'self' https://storage.googleapis.com"));
+  }
   return new Response(body, {
     status: response.status,
     statusText: response.statusText,
@@ -438,6 +558,16 @@ async function rewriteRequestOrigin(response, request, pathname, env) {
 }
 
 async function serveStatic(request, env, pathname) {
+  if (pathname === '/404.html') {
+    const notFound = await env.ASSETS.fetch(new Request(new URL('/404.html', request.url)));
+    return new Response(notFound.body, {
+      status: 404,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Robots-Tag': 'noindex, nofollow'
+      }
+    });
+  }
   if (pathname === '/admin' || pathname === '/admin/') {
     return Response.redirect(new URL('/admin-api/dashboard.html', request.url), 302);
   }
@@ -458,28 +588,53 @@ async function serveStatic(request, env, pathname) {
   const notFound = await env.ASSETS.fetch(new Request(new URL('/404.html', request.url)));
   const response = new Response(notFound.body, {
     status: 404,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'X-Robots-Tag': 'noindex, nofollow'
+    }
   });
   return rewriteRequestOrigin(response, request, pathname, env);
 }
 
+function addWorkersDevNoindex(response, url) {
+  const headers = new Headers(response.headers);
+  headers.set('X-Robots-Tag', 'noindex, nofollow');
+  const canonical = `${PRODUCTION_SITE_URL}${url.pathname}${url.search}${url.hash}`;
+  headers.set('Link', `<${canonical}>; rel="canonical"`);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 export async function handleRequest(request, env) {
   const url = new URL(request.url);
-  if (url.hostname.toLowerCase() === 'www.islandshoreline.org') {
+  if (['www.islandshoreline.org', 'islandshoreline.org'].includes(url.hostname.toLowerCase()) &&
+      (url.hostname.toLowerCase() === 'www.islandshoreline.org' || url.protocol !== 'https:')) {
+    url.protocol = 'https:';
     url.hostname = 'islandshoreline.org';
+    url.port = '';
     return Response.redirect(url, 301);
   }
+  const legacyRedirect = await applyLegacyRedirect(request, env);
+  if (legacyRedirect) return url.hostname.endsWith('.workers.dev')
+    ? addWorkersDevNoindex(legacyRedirect, url)
+    : legacyRedirect;
+  let response;
   if (request.method === 'GET' && request.headers.get('Accept')?.includes('text/html')) {
     const propertyMatch = url.pathname.match(/^\/property\/([a-z0-9-]+)\/?$/i);
-    if (propertyMatch) return serveProperty(request, env, propertyMatch[1]);
+    if (propertyMatch) response = await serveProperty(request, env, propertyMatch[1]);
   }
-  if (request.method === 'GET' && url.pathname === '/sitemap-properties.xml') {
-    return servePropertySitemap(request, env);
+  if (!response && request.method === 'GET' && url.pathname === '/sitemap-properties.xml') {
+    response = await servePropertySitemap(request, env);
   }
-  if (request.method === 'GET' && url.pathname.startsWith('/api/')) {
-    return serveApi(request, env, url.pathname);
+  if (!response && request.method === 'GET' && url.pathname.startsWith('/api/')) {
+    response = await serveApi(request, env, url.pathname);
   }
-  return serveStatic(request, env, url.pathname);
+  if (!response) response = await serveStatic(request, env, url.pathname);
+  if (url.hostname.endsWith('.workers.dev')) return addWorkersDevNoindex(response, url);
+  return response;
 }
 
 export default { fetch: handleRequest };
@@ -489,6 +644,7 @@ export const __test__ = {
   escapeHtml,
   getSiteOrigin,
   mapListing,
-  normalizeSignedStorageUrl,
-  propertyMetadata
+  propertyMetadata,
+  redirectLocation,
+  resolveLegacyRedirect
 };

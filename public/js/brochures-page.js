@@ -71,7 +71,7 @@
   }
 
   function renderCard(row, fileUrl, coverUrl) {
-    const cover = row.cover_path
+    const cover = row.cover_path && coverUrl
       ? `<img data-brochure-cover src="${escapeHtml(coverUrl)}" alt="${escapeHtml(row.title)} brochure cover" loading="lazy">`
       : pdfIcon;
     const downloadUrl = window.BrochuresData.brochureFileUrl(row.id, true);
@@ -83,7 +83,7 @@
       <div class="ish-brochure-body">
         <span class="ish-brochure-category">${escapeHtml(row.category || 'Brochure')}</span>
         <h2 class="ish-brochure-title">${escapeHtml(row.title)}</h2>
-        <p class="ish-brochure-description">${escapeHtml(description)}</p>
+        ${description ? `<p class="ish-brochure-description">${escapeHtml(description)}</p>` : ''}
         <p class="ish-brochure-meta">${meta}</p>
         <div class="ish-brochure-actions">
           <a class="theme-btn btn-style-two" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer">View</a>
@@ -92,6 +92,43 @@
         ${listing ? `<p class="ish-brochure-property"><a href="/property/${encodeURIComponent(listing.slug)}/">View property</a></p>` : ''}
       </div>
     </article>`;
+  }
+
+  async function reportCoverLoadFailure(image) {
+    const imageUrl = image.currentSrc || image.src;
+    image.parentElement.innerHTML = pdfIcon;
+    const timing = window.performance?.getEntriesByName?.(imageUrl)?.slice(-1)[0];
+    let status = Number(timing?.responseStatus) > 0 ? Number(timing.responseStatus) : null;
+    let errorName = 'ImageError';
+    let errorMessage = 'The browser could not load the cover image.';
+    if (status === null) {
+      try {
+        const response = await fetch(imageUrl, { method: 'HEAD', mode: 'cors', cache: 'no-store' });
+        status = response.status;
+        if (!response.ok) {
+          errorName = 'HttpError';
+          errorMessage = `Storage returned HTTP ${response.status}.`;
+        }
+      } catch (error) {
+        errorName = String(error?.name || 'NetworkError');
+        errorMessage = String(error?.message || errorMessage);
+      }
+    }
+    console.error('[Brochures] cover image failed', {
+      status,
+      url: window.IshSupabaseStorageUrl.redactUrl(imageUrl, window.ISH_SUPABASE_CONFIG?.url),
+      errorName,
+      errorMessage,
+      failureKind: status !== null
+        ? 'http'
+        : /content security policy|connect-src|blocked by csp/i.test(errorMessage)
+          ? 'csp'
+          : /cors|cross-origin/i.test(errorMessage)
+            ? 'cors'
+            : errorName === 'TypeError'
+              ? 'network-cors-csp'
+              : 'unknown'
+    });
   }
 
   async function renderResults() {
@@ -109,28 +146,25 @@
     if (pageRows.length) {
       results.setAttribute('aria-busy', 'true');
       results.innerHTML = '<div class="ish-brochure-grid" aria-label="Loading brochures"><div class="ish-brochure-skeleton"></div><div class="ish-brochure-skeleton"></div><div class="ish-brochure-skeleton"></div></div>';
-      try {
-        const cards = await Promise.all(pageRows.map(async row => ({
+      const cards = pageRows.map(row => {
+        let coverUrl = '';
+        if (row.cover_path) {
+          try {
+            coverUrl = window.BrochuresData.publicCoverUrl(row.cover_path);
+          } catch (error) {
+            window.BrochuresData.reportRequestFailure('cover URL construction', null, '', error);
+          }
+        }
+        return {
           row,
           fileUrl: window.BrochuresData.brochureFileUrl(row.id),
-          coverUrl: row.cover_path
-            ? window.BrochuresData.publicCoverUrl(row.cover_path)
-            : ''
-        })));
-        if (renderId !== renderRequestId) return;
-        results.innerHTML = cards.map(({ row, fileUrl, coverUrl }) => renderCard(row, fileUrl, coverUrl)).join('');
-      } catch (error) {
-        if (renderId !== renderRequestId) return;
-        results.innerHTML = `<section class="ish-brochure-empty" role="alert"><h2>Brochures are temporarily unavailable</h2><p>${escapeHtml(error.message || 'Please try again later.')}</p><button class="theme-btn btn-style-two" type="button" data-retry>Try again</button></section>`;
-        status.textContent = '';
-        pagination.hidden = true;
-        results.setAttribute('aria-busy', 'false');
-        return;
-      }
+          coverUrl
+        };
+      });
+      if (renderId !== renderRequestId) return;
+      results.innerHTML = cards.map(({ row, fileUrl, coverUrl }) => renderCard(row, fileUrl, coverUrl)).join('');
       results.querySelectorAll('[data-brochure-cover]').forEach(image => {
-        image.addEventListener('error', () => {
-          image.parentElement.innerHTML = pdfIcon;
-        }, { once: true });
+        image.addEventListener('error', () => { void reportCoverLoadFailure(image); }, { once: true });
       });
       results.setAttribute('aria-busy', 'false');
       pagination.hidden = pages <= 1;
@@ -152,24 +186,6 @@
   async function load() {
     try {
       state.rows = await window.BrochuresData.getPublishedBrochures();
-      const listingIds = [...new Set(state.rows.map(row => row.listing_id).filter(Boolean))];
-      if (listingIds.length) {
-        const config = window.BrochuresData.getConfig();
-        const query = new URLSearchParams({
-          select: 'id,slug,title',
-          id: `in.(${listingIds.join(',')})`,
-          status: 'eq.published'
-        });
-        const response = await fetch(`${config.url}/rest/v1/listings?${query}`, {
-          headers: { apikey: config.anonKey },
-          cache: 'no-store'
-        });
-        if (!response.ok) throw new Error('Linked property information could not be loaded.');
-        for (const listing of await response.json()) state.listings[listing.id] = listing;
-      }
-      readUrlState();
-      renderChips();
-      renderResults();
     } catch (error) {
       const rawConfig = window.ISH_SUPABASE_CONFIG;
       const unconfigured = !rawConfig ||
@@ -178,16 +194,44 @@
         rawConfig.anonKey.startsWith('YOUR_');
       if (/not been configured|not configured|placeholder/i.test(error.message || '') || unconfigured) {
         results.innerHTML = `<section class="ish-brochure-empty"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none"><path d="M15 5h23l13 13v41H15z" stroke="currentColor" stroke-width="3"/><path d="M38 5v14h13M23 33h20M23 41h20" stroke="currentColor" stroke-width="3"/></svg><h2>No brochures available yet</h2><p>New brochures are coming soon. Contact us to receive the latest ones.</p><a class="theme-btn btn-style-one" href="/contact/">Contact us</a></section>`;
-        status.textContent = '';
-        pagination.hidden = true;
-        results.setAttribute('aria-busy', 'false');
-        return;
+      } else {
+        results.innerHTML = `<section class="ish-brochure-empty" role="alert"><h2>Brochures are temporarily unavailable</h2><p>${escapeHtml(error.message || 'Please try again later.')}</p><button class="theme-btn btn-style-two" type="button" data-retry>Try again</button></section>`;
       }
-      results.innerHTML = `<section class="ish-brochure-empty" role="alert"><h2>Brochures are temporarily unavailable</h2><p>${escapeHtml(error.message || 'Please try again later.')}</p><button class="theme-btn btn-style-two" type="button" data-retry>Try again</button></section>`;
       status.textContent = '';
       pagination.hidden = true;
       results.setAttribute('aria-busy', 'false');
+      return;
     }
+
+    state.listings = {};
+    const listingIds = [...new Set(state.rows.map(row => row.listing_id).filter(Boolean))];
+    if (listingIds.length) {
+      const config = window.BrochuresData.getConfig();
+      const query = new URLSearchParams({
+        select: 'id,slug,title',
+        id: `in.(${listingIds.join(',')})`,
+        status: 'eq.published'
+      });
+      const requestUrl = new URL('/rest/v1/listings', config.url);
+      requestUrl.search = query.toString();
+      try {
+        const response = await fetch(requestUrl, {
+          headers: { apikey: config.anonKey },
+          cache: 'no-store'
+        });
+        if (!response.ok) {
+          await window.BrochuresData.reportRequestFailure('linked listing metadata', response, requestUrl.href);
+        } else {
+          for (const listing of await response.json()) state.listings[listing.id] = listing;
+        }
+      } catch (error) {
+        await window.BrochuresData.reportRequestFailure('linked listing metadata', null, requestUrl.href, error);
+      }
+    }
+
+    readUrlState();
+    renderChips();
+    await renderResults();
   }
 
   root.addEventListener('input', event => {

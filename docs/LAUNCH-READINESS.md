@@ -5,7 +5,7 @@
 - The public site and admin are an Express application backed by SQLite and server-side uploaded files. This is not a static-site deployment.
 - Hosting is not selected and the local app has not been deployed. Do not point the production domain at this build until the checks below are signed off.
 - Public listings are intentionally empty. The admin/SQLite data remains the source of truth; do not restore imported demo property records.
-- `data/redirect-map.csv` covers the 99 URL entries in the live site's five sitemaps as fetched on 23 November 2026. `scripts/build-redirect-map.js` re-fetches those public sitemaps and regenerates the CSV; it refuses to write if the source count changes.
+- `data/redirect-map.csv` covers the 99 URL entries in the live site's five sitemaps as fetched on 23 November 2026, plus curated legacy WordPress paths and patterns. `scripts/build-redirect-map.js` re-fetches those public sitemaps, preserves manual rows, and refuses to write if the source count changes.
 - Current SEO/AEO/GEO scores are heuristic, code-level estimates, not Google Search Console or ranking measurements:
   - Technical SEO: **78/100** — canonical HTTPS URLs, server-rendered titles/descriptions, sitemap index, robots rules, structured data, clean URL redirects and a real 404 are implemented. Search Console verification, real production crawl results, final social image and final route-coverage acceptance remain.
   - AEO: **70/100** — the homepage has concise service answers, FAQs and FAQ structured data; article and property schema are present. Verify factual claims and test rendered snippets after launch.

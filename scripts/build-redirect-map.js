@@ -57,7 +57,7 @@ function resolve(url) {
     ['/sign-up/', null],
     ['/log-in/', null],
     ['/reset-password/', null],
-    ['/profile/', null],
+    ['/profile/', '/brochures/'],
     ['/sample-page/', null],
     ['/flooding-crisis-in-niger-state/', '/blog/nigeria-real-estate-weekly-flooding-crisis-in-niger-state/'],
     ['/nigerias-real-estate-marke/', '/blog/nigerias-real-estate-enters-new-phase/'],
@@ -101,22 +101,34 @@ function csvCell(value) {
   return `"${String(value).replace(/"/g, '""')}"`;
 }
 
+function csvSource(line) {
+  const match = line.match(/^"((?:[^"]|"")*)"/);
+  return match ? match[1].replace(/""/g, '"') : '';
+}
+
 async function main() {
   const urls = await sitemapUrls();
   if (urls.length !== 99) throw new Error(`Expected 99 live sitemap URLs; found ${urls.length}. Review the source sitemap before generating the map.`);
+  const generatedRows = urls.map(url => {
+    const result = resolve(url);
+    return [new URL(url).pathname, result.destination, result.status, result.notes];
+  });
+  const generatedSources = new Set(generatedRows.map(row => row[0]));
+  const preservedRows = fs.readFileSync(OUTPUT, 'utf8')
+    .split(/\r?\n/)
+    .slice(1)
+    .filter(line => line && !generatedSources.has(csvSource(line)));
   const rows = [
     ['source_url', 'destination_url', 'status', 'notes'],
-    ...urls.map(url => {
-      const result = resolve(url);
-      return [new URL(url).pathname, result.destination, result.status, result.notes];
-    })
+    ...generatedRows
   ];
-  fs.writeFileSync(OUTPUT, `${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}\r\n`, 'utf8');
+  const generatedCsv = rows.map(row => row.map(csvCell).join(','));
+  fs.writeFileSync(OUTPUT, `${[...generatedCsv, ...preservedRows].join('\r\n')}\r\n`, 'utf8');
   const counts = rows.slice(1).reduce((result, row) => {
     result[row[2]] = (result[row[2]] || 0) + 1;
     return result;
   }, {});
-  console.log(`Wrote ${urls.length} source URLs to ${OUTPUT}: ${JSON.stringify(counts)}`);
+  console.log(`Wrote ${urls.length} sitemap URLs and preserved ${preservedRows.length} manual redirect rows to ${OUTPUT}: ${JSON.stringify(counts)}`);
 }
 
 main().catch(error => {

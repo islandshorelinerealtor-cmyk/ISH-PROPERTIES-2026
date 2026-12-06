@@ -415,15 +415,11 @@
     try {
       facets = await window.ListingsData.getListingFacets();
       renderOptions();
-      await render();
     } catch {
-      errorMessage.textContent = 'Property listings are temporarily unavailable. Please try again later.';
-      errorMessage.hidden = false;
-      results.replaceChildren();
-      resultCount.textContent = 'Listings unavailable';
-      pagination.hidden = true;
-      paginationSummary.hidden = true;
+      facets = { types: [], categories: [], amenities: [], features: [] };
+      form.hidden = true;
     }
+    await render();
   }
 
   start();

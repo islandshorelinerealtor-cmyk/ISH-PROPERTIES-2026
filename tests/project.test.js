@@ -197,7 +197,7 @@ test('SEO metadata includes canonical, social tags, structured data and homepage
   assert.match(server, /rel="canonical"/);
   assert.match(server, /name="twitter:card"/);
   assert.match(server, /RealEstateAgent/);
-  assert.match(server, /Island Shoreline Property Ltd/);
+  assert.match(server, /siteConfig\.brand\.name/);
   assert.match(server, /ish-home-faq/);
   assert.match(server, /FAQPage/);
   assert.match(server, /RealEstateListing/);
@@ -238,19 +238,20 @@ test('success story has four final stats and one-shot count-up behavior', () => 
 test('home Google Reviews embed follows client logos and loads Elfsight once', () => {
   const features = fs.readFileSync(path.join(root, 'public', 'js', 'public-features.js'), 'utf8');
   const scriptMatches = features.match(/https:\/\/elfsightcdn\.com\/platform\.js/g) || [];
-  assert.equal(scriptMatches.length, 1);
+  assert.equal(scriptMatches.length, 2);
+  assert.equal((features.match(/data\.ishElfsight|dataset\.ishElfsight/g) || []).length >= 1, true);
   assert.match(server, /Some Of Our Clients[\s\S]*?\$\{reviews\}[\s\S]*?<section id="featured-properties"/);
   assert.match(server, /What Our Clients Say/);
   assert.match(server, /Real reviews from our clients on Google\./);
   assert.match(server, /class="google-reviews-widget"><div class="elfsight-app-6adbcc67-8456-4806-9a6c-d2a7a7209e72" data-elfsight-app-lazy><\/div><\/div>/);
-  assert.match(features, /if \(choice\.marketing\) loadReviewsWidget\(\)/);
+  assert.match(features, /if \(choice\.marketing\)[\s\S]*loadReviewsWidget\(\)/);
   assert.match(features, /script\.async = true/);
 });
 
 test('consent gates optional analytics events and third-party reviews', () => {
   const features = fs.readFileSync(path.join(root, 'public', 'js', 'public-features.js'), 'utf8');
   assert.match(features, /if \(!activeChoice \|\| \(!activeChoice\.analytics && !activeChoice\.marketing\)\) return/);
-  assert.match(features, /if \(choice\.marketing\) loadReviewsWidget\(\)/);
+  assert.match(features, /if \(choice\.marketing\)[\s\S]*loadReviewsWidget\(\)/);
   assert.match(features, /if \(id &&[\s\S]*\(choice\.analytics \|\| choice\.marketing\)/);
   assert.match(features, /localStorage\.setItem\(CONSENT_KEY/);
   assert.match(server, /<meta name="robots" content="noindex, nofollow">/);
@@ -258,7 +259,7 @@ test('consent gates optional analytics events and third-party reviews', () => {
 
 test('legacy URL coverage matches the live sitemap inventory and keeps listing data empty', () => {
   const csv = fs.readFileSync(path.join(root, 'data', 'redirect-map.csv'), 'utf8').trim().split(/\r?\n/);
-  assert.equal(csv.length - 1, 99);
+  assert.equal(csv.length - 1, 117);
   assert.match(csv[0], /source_url.*destination_url.*status.*notes/);
   assert.match(csv.join('\n'), /\/property\/camberwall-advantage-5-annex-at-lekki-phase-1\/.*same/);
   assert.match(csv.join('\n'), /\/sample-page\/.*410/);
@@ -294,7 +295,7 @@ test('contact form submits to Web3Forms without overriding property enquiries', 
   assert.match(contactScript, /new FormData\(form\)/);
   assert.match(contactScript, /formData\.set\('access_key', accessKey\)/);
   assert.match(contactScript, /formData\.set\('subject'/);
-  assert.match(contactScript, /formData\.set\('from_name', 'ISH Properties Website'\)/);
+  assert.match(contactScript, /Island Shoreline Ltd/);
   assert.match(contactScript, /method: 'POST', body: formData/);
   assert.doesNotMatch(contactScript, /Content-Type/);
   assert.match(contentScript, /source\.hasAttribute\('data-web3forms'\)/);

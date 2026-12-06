@@ -68,6 +68,46 @@ test('public listing queries enforce published status and use count/range with f
   assert.ok(calls.some(call => call[0] === 'order' && call[1] === 'price' && call[2].ascending === false));
 });
 
+test('facet failures log sanitized request diagnostics without preventing page data initialization', async () => {
+  const diagnostics = [];
+  const client = {
+    rpc: async () => ({
+      data: null,
+      error: { status: 401, code: 'PGRST301', message: 'Bearer [redacted]' }
+    })
+  };
+  const context = {
+    window: {
+      ISH_SUPABASE_CONFIG: {
+        url: 'https://fixture-project.supabase.co',
+        anonKey: 'sb_publishable_fixture-key'
+      },
+      ISHSupabase: {
+        getClient: () => client,
+        authErrorDetails: error => ({
+          status: error.status,
+          code: error.code,
+          message: error.message
+        })
+      }
+    },
+    console: { error: (...args) => diagnostics.push(args) },
+    location: { origin: 'https://islandshoreline.org' },
+    URL
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'js', 'listings-data.js'), 'utf8'), context);
+
+  await assert.rejects(context.window.ListingsData.getListingFacets(), /Listing filters could not be loaded/);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0][0], '[Listings] Supabase request failed');
+  assert.equal(diagnostics[0][1].keyPresent, true);
+  assert.equal(diagnostics[0][1].keyLength, 'sb_publishable_fixture-key'.length);
+  assert.equal(diagnostics[0][1].url, 'https://fixture-project.supabase.co/rest/v1/rpc/get_listing_facets');
+  assert.equal(diagnostics[0][1].status, 401);
+  assert.equal(diagnostics[0][1].code, 'PGRST301');
+  assert.doesNotMatch(JSON.stringify(diagnostics), /fixture-key/);
+});
+
 test('admin can choose whether a listing is published when saving it', () => {
   const dashboard = fs.readFileSync(path.join(root, 'admin', 'supabase-dashboard.js'), 'utf8');
 
@@ -103,6 +143,75 @@ test('property structured data emits coordinates only for exact privacy', async 
   };
   const approximate = workerTest.propertyMetadata('<html><head></head></html>', listing,
     new URL('https://islandshoreline.org/property/private-listing/'), { defaultShareImage: 'share.png' });
+
+    test('Worker canonicalizes www and HTTP in one HTTPS apex redirect and returns a noindex 404', async () => {
+      const { handleRequest } = await import('../worker/index.mjs');
+      const canonical = await handleRequest(
+        new Request('http://www.islandshoreline.org/grid-layout/?q=lagos'),
+        { ASSETS: { fetch: async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }) } }
+      );
+      assert.equal(canonical.status, 301);
+      assert.equal(canonical.headers.get('Location'), 'https://islandshoreline.org/grid-layout/?q=lagos');
+
+      const legacyRedirect = await handleRequest(
+        new Request('https://islandshoreline.org/location/victoria-island-lagos/?utm_source=old'),
+        {
+          ASSETS: {
+            fetch: async request => new URL(request.url).pathname === '/ish-redirect-map.json'
+              ? new Response(JSON.stringify([{
+                source: '/location/victoria-island-lagos/',
+                destination: '/grid-layout/?q=victoria%20island%20lagos',
+                status: 301
+              }]), { headers: { 'Content-Type': 'application/json' } })
+              : new Response('Not found', { status: 404 })
+          }
+        }
+      );
+      assert.equal(legacyRedirect.status, 301);
+      const legacyLocation = new URL(legacyRedirect.headers.get('Location'));
+      assert.equal(legacyLocation.origin, 'https://islandshoreline.org');
+      assert.equal(legacyLocation.pathname, '/grid-layout/');
+      assert.equal(legacyLocation.searchParams.get('q'), 'victoria island lagos');
+      assert.equal(legacyLocation.searchParams.get('utm_source'), 'old');
+
+      const missing = await handleRequest(
+        new Request('https://islandshoreline.org/old-unmapped-path/', { headers: { Accept: 'text/html' } }),
+        {
+          SITE_URL: 'https://islandshoreline.org',
+          ASSETS: {
+            fetch: async request => {
+              const pathname = new URL(request.url).pathname;
+              if (pathname === '/ish-redirect-map.json') {
+                return new Response('[]', { headers: { 'Content-Type': 'application/json' } });
+              }
+              if (pathname === '/ish-static-routes.json') {
+                return new Response('{"routes":{}}', { headers: { 'Content-Type': 'application/json' } });
+              }
+              if (pathname === '/404.html') return new Response('<meta name="robots" content="noindex, nofollow">');
+              return new Response('Not found', { status: 404 });
+            }
+          }
+        }
+      );
+      assert.equal(missing.status, 404);
+      assert.equal(missing.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+
+      const explicitNotFound = await handleRequest(
+        new Request('https://islandshoreline.org/404.html', { headers: { Accept: 'text/html' } }),
+        {
+          SITE_URL: 'https://islandshoreline.org',
+          ASSETS: {
+            fetch: async request => new URL(request.url).pathname === '/ish-redirect-map.json'
+              ? new Response('[]')
+              : new URL(request.url).pathname === '/404.html'
+                ? new Response('<meta name="robots" content="noindex, nofollow">')
+                : new Response('Not found', { status: 404 })
+          }
+        }
+      );
+      assert.equal(explicitNotFound.status, 404);
+      assert.equal(explicitNotFound.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    });
   const hidden = workerTest.propertyMetadata('<html><head></head></html>', {
     ...listing,
     location_privacy: 'hidden'
@@ -167,6 +276,8 @@ test('public location projection masks approximate and hidden coordinates and te
 
 test('Supabase public location view is the only public listing read and hides private location data', () => {
   const migration = read('supabase/listing-location-migration.sql');
+  const listingsSchema = read('supabase/listings-schema.sql');
+  const accessRepair = read('supabase/listings-publishable-key-repair.sql');
   const client = read('public/js/listings-data.js');
   const worker = read('worker/index.mjs');
   assert.match(migration, /create or replace view public\.listings_public/i);
@@ -177,6 +288,11 @@ test('Supabase public location view is the only public listing read and hides pr
   assert.match(migration, /location_privacy <> 'hidden' then l\.city/i);
   assert.match(client, /\.from\('listings_public'\)/);
   assert.match(worker, /\/rest\/v1\/listings_public/);
+  assert.match(listingsSchema, /create or replace function public\.get_listing_facets\(\)[\s\S]*?security invoker/i);
+  assert.match(listingsSchema, /grant execute on function public\.get_listing_facets\(\) to anon, authenticated/i);
+  assert.match(accessRepair, /grant select \(status, type, category, amenities, features\) on public\.listings to anon/i);
+  assert.match(accessRepair, /using \(status = 'published'\)/i);
+  assert.match(accessRepair, /grant execute on function public\.get_listing_facets\(\) to anon, authenticated/i);
   assert.doesNotMatch(migration, /drop policy if exists listings_admin_(?:insert|update|delete)/i);
 });
 

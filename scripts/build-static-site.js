@@ -34,7 +34,6 @@ const assetDirectories = ['css', 'documents', 'fonts', 'images', 'js'];
 const assetDirectoryNames = new Set(assetDirectories);
 const pageFileNames = new Set(pageFiles);
 const originalSiteHosts = new Set(['islandshoreline.org', 'www.islandshoreline.org']);
-const supabaseConfigPath = path.join(sourceDirectory, 'config.js');
 const supabaseClientVersion = crypto.createHash('sha256')
   .update(fs.readFileSync(path.join(sourceDirectory, 'js', 'supabase-client.js')))
   .digest('hex')
@@ -44,6 +43,7 @@ const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-conf
 const brandAssets = JSON.parse(fs.readFileSync(path.join(root, 'data', 'brand-assets.json'), 'utf8'));
 const staticApiPath = '/ish-static-api.json';
 const staticRoutesPath = '/ish-static-routes.json';
+const staticRedirectMapPath = '/ish-redirect-map.json';
 const currentPageAliases = new Map([
   ['/index-2.html', '/'],
   ['/index-3.html', '/'],
@@ -90,6 +90,49 @@ function splitSuffix(value) {
   return index < 0
     ? { pathname: value, suffix: '' }
     : { pathname: value.slice(0, index), suffix: value.slice(index) };
+}
+
+function parseCsvRow(line) {
+  const values = [];
+  let value = '';
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (character === '"' && quoted && line[index + 1] === '"') {
+      value += '"';
+      index += 1;
+    } else if (character === '"') {
+      quoted = !quoted;
+    } else if (character === ',' && !quoted) {
+      values.push(value);
+      value = '';
+    } else {
+      value += character;
+    }
+  }
+  values.push(value);
+  return values;
+}
+
+function readStaticRedirectMap() {
+  const csv = fs.readFileSync(path.join(root, 'data', 'redirect-map.csv'), 'utf8');
+  const rows = csv.split(/\r?\n/).slice(1).filter(Boolean).map(parseCsvRow);
+  const rules = [];
+  for (const [source, destination, status] of rows) {
+    if (!source || !['301', '410'].includes(status)) continue;
+    if (status === '301' && (!destination || !destination.startsWith('/'))) {
+      throw new Error(`Invalid 301 redirect destination for ${source}.`);
+    }
+    rules.push({ source, destination, status: Number(status) });
+
+    if (source.includes('*') || source.includes('?') || source === '/' ||
+        /\.[^/]+$/.test(source)) continue;
+    const slashVariant = source.endsWith('/') ? source.slice(0, -1) : `${source}/`;
+    if (!rules.some(rule => rule.source === slashVariant)) {
+      rules.push({ source: slashVariant, destination, status: Number(status) });
+    }
+  }
+  return rules;
 }
 
 function rewriteOriginalSiteUrl(value) {
@@ -447,11 +490,11 @@ function validateSupabaseConfig(config) {
   if (!config || typeof config.url !== 'string' ||
       !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url) ||
       /YOUR_PROJECT_REF/i.test(config.url)) {
-    throw new Error('Invalid Supabase URL in public/config.js. Set url to https://<project-ref>.supabase.co.');
+    throw new Error('Invalid build variable SUPABASE_URL. Set it to https://<project-ref>.supabase.co.');
   }
   if (typeof config.anonKey !== 'string' || !config.anonKey.trim() ||
       /YOUR_|placeholder/i.test(config.anonKey)) {
-    throw new Error('Invalid Supabase publishable key in public/config.js. Set anonKey to the project publishable (or legacy anon/public) key.');
+    throw new Error('Invalid build variable SUPABASE_ANON_KEY. Set it to the project publishable (or legacy anon/public) key.');
   }
   if (/sb_secret_|service[_-]?role|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(config.anonKey) ||
       containsServiceRoleJwt(config.anonKey)) {
@@ -468,15 +511,28 @@ function validateGeoapifyPublicKey(value = process.env.GEOAPIFY_PUBLIC_API_KEY) 
 }
 
 function readSupabaseConfig() {
-  const contents = fs.readFileSync(supabaseConfigPath, 'utf8');
-  const readString = name => {
-    const match = contents.match(new RegExp(`\\b${name}\\s*:\\s*(['"])(.*?)\\1`));
-    return match ? match[2] : '';
-  };
+  const url = process.env.SUPABASE_URL || '';
+  const anonKey = process.env.SUPABASE_ANON_KEY || '';
+  const missing = [];
+  if (!url.trim()) missing.push('SUPABASE_URL');
+  if (!anonKey.trim()) missing.push('SUPABASE_ANON_KEY');
+  if (missing.length) {
+    throw new Error(`Missing required build variable(s): ${missing.join(', ')}`);
+  }
   return validateSupabaseConfig({
-    url: readString('url'),
-    anonKey: readString('anonKey')
+    url,
+    anonKey
   });
+}
+
+function getMissingBuildVariableNames(configOverride) {
+  if (configOverride) return [];
+  return [
+    ['SUPABASE_URL', process.env.SUPABASE_URL],
+    ['SUPABASE_ANON_KEY', process.env.SUPABASE_ANON_KEY],
+    ['GEOAPIFY_PUBLIC_API_KEY', process.env.GEOAPIFY_PUBLIC_API_KEY]
+  ].filter(([, value]) => typeof value !== 'string' || !value.trim())
+    .map(([name]) => name);
 }
 
 function auditPublishedSite(directory = outputDirectory) {
@@ -656,7 +712,7 @@ function buildEnvironment(dataDirectory, uploadDirectory, port) {
     ...env,
     NODE_ENV: 'development',
     PORT: String(port),
-    SITE_URL: process.env.SITE_URL || siteConfig.siteUrl,
+    SITE_URL: siteConfig.siteUrl,
     BASE_URL: `http://localhost:${port}`,
     ADMIN_EMAILS: 'static-build@example.invalid',
     GOOGLE_CLIENT_ID: 'static-build-client.apps.googleusercontent.com',
@@ -690,6 +746,10 @@ async function buildStaticSite(configOverride, outputDirectoryOverride) {
 }
 
 async function buildStaticSiteAt(configOverride) {
+  const missingBuildVariables = getMissingBuildVariableNames(configOverride);
+  if (missingBuildVariables.length) {
+    throw new Error(`Missing required build variable(s): ${missingBuildVariables.join(', ')}`);
+  }
   const supabaseConfig = validateSupabaseConfig(configOverride || readSupabaseConfig());
   const geoapifyPublicApiKey = validateGeoapifyPublicKey();
   fs.rmSync(outputDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -706,7 +766,8 @@ async function buildStaticSiteAt(configOverride) {
     fs.copyFileSync(path.join(sourceDirectory, file), path.join(outputDirectory, file));
   }
   copyDirectory(path.join(sourceDirectory, 'og'), path.join(outputDirectory, 'og'));
-  fs.copyFileSync(path.join(root, 'data', 'brand-assets.json'), path.join(outputDirectory, 'brand-assets.json'));
+  fs.writeFileSync(path.join(outputDirectory, 'brand-assets.json'),
+    `${JSON.stringify({ ...brandAssets, brand: siteConfig.brand }, null, 2)}\n`);
   copyAdminSite();
   fs.writeFileSync(
     path.join(outputDirectory, 'config.js'),
@@ -807,10 +868,12 @@ async function buildStaticSiteAt(configOverride) {
     }
     writeOutputFile(staticApiPath.slice(1), JSON.stringify(apiSnapshot));
     writeOutputFile(staticRoutesPath.slice(1), JSON.stringify(routeManifest));
+    const redirectRules = readStaticRedirectMap();
+    writeOutputFile(staticRedirectMapPath.slice(1), JSON.stringify(redirectRules));
     writeOutputFile('data/nav.json', JSON.stringify(navigationConfig));
     writeOutputFile('health.txt', 'ok\n');
     writeOutputFile('version.txt', `${getBuildVersion()}\n`);
-    writeOutputFile('robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${(process.env.SITE_URL || siteConfig.siteUrl).replace(/\/$/, '')}/sitemap.xml\n`);
+    writeOutputFile('robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${siteConfig.siteUrl.replace(/\/$/, '')}/sitemap.xml\n`);
   } finally {
     if (child) {
       child.kill();
@@ -836,6 +899,9 @@ async function buildStaticSiteAt(configOverride) {
     '  Referrer-Policy: strict-origin-when-cross-origin',
     "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
     '',
+    '/contact/',
+    "  Content-Security-Policy-Report-Only: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' data: blob: https: https://*.supabase.co https://*.tile.openstreetmap.org; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com https://www.googletagmanager.com https://www.google-analytics.com https://elfsightcdn.com https://*.elfsight.com https://*.elfsightcdn.com https://unpkg.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; worker-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/ https://api.web3forms.com https://www.googletagmanager.com https://www.google-analytics.com https://region1.google-analytics.com https://elfsight.com https://*.elfsight.com https://elfsightcdn.com https://*.elfsightcdn.com https://*.openstreetmap.org https://*.zohopublic.com https://*.supabase.co; frame-src 'self' https://accounts.google.com/gsi/ https://www.google.com https://maps.google.com https://www.openstreetmap.org https://storage.googleapis.com https://*.elfsight.com https://*.elfsightcdn.com https://*.zohopublic.com https://forms.zoho.com",
+    '',
     '/admin-api/*',
     '  Cache-Control: no-store',
     '  X-Robots-Tag: noindex, nofollow',
@@ -843,6 +909,9 @@ async function buildStaticSiteAt(configOverride) {
     '',
     '/config.js',
     '  Cache-Control: no-store',
+    '',
+    '/404.html',
+    '  X-Robots-Tag: noindex, nofollow',
     '',
     '/favicon.ico',
     '  Cache-Control: public, max-age=86400',
@@ -874,21 +943,29 @@ async function buildStaticSiteAt(configOverride) {
     ''
   ].join('\n'));
 
-  fs.writeFileSync(path.join(outputDirectory, '_redirects'), [
-    '/about /page-about.html 301',
-    '/about/ /page-about.html 301',
-    '/contact /page-contact.html 301',
-    '/contact/ /page-contact.html 301',
-    '/services /page-services.html 301',
-    '/services/ /page-services.html 301',
-    '/projects /page-projects.html 301',
-    '/projects/ /page-projects.html 301',
-    '/blog /news-grid.html 301',
-    '/blog/ /news-grid.html 301',
-    '/testimonials /page-testimonial.html 301',
-    '/testimonials/ /page-testimonial.html 301',
-    ''
-  ].join('\n'));
+  const redirectRules = readStaticRedirectMap();
+  const cloudflareRedirects = new Map(redirectRules
+    .filter(rule => rule.status === 301)
+    .map(rule => [rule.source, `${rule.source} ${rule.destination} 301`]));
+  for (const [source, destination] of [
+    ['/about', '/about/'],
+    ['/contact', '/contact/'],
+    ['/services', '/page-services.html'],
+    ['/services/', '/page-services.html'],
+    ['/projects', '/page-projects.html'],
+    ['/projects/', '/page-projects.html'],
+    ['/blog', '/blog/'],
+    ['/testimonials', '/page-testimonial.html'],
+    ['/testimonials/', '/page-testimonial.html']
+  ]) {
+    if (!cloudflareRedirects.has(source)) {
+      cloudflareRedirects.set(source, `${source} ${destination} 301`);
+    }
+  }
+  fs.writeFileSync(
+    path.join(outputDirectory, '_redirects'),
+    `${[...cloudflareRedirects.values()].join('\n')}\n`
+  );
 
   assertNoTestProject(outputDirectory);
   const errors = auditPublishedSite(outputDirectory);

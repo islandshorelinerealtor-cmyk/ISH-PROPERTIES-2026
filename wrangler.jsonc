@@ -14,9 +14,7 @@
     "not_found_handling": "404-page"
   },
   "vars": {
-    "SITE_URL": "https://ish-properties-2026.islandshorelinerealtor.workers.dev",
-    "SUPABASE_URL": "https://abyskppbjlrhmnjofoni.supabase.co",
-    "SUPABASE_ANON_KEY": "sb_publishable_DXeBfMIYNYGjPb_4BcJ4zg_9-N4RmeB",
+    "SITE_URL": "https://islandshoreline.org",
     "WEB3FORMS_ACCESS_KEY": "37f2105d-7ba1-4f34-8d5a-42f4e517a6dd"
   }
 }

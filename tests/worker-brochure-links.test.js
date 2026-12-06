@@ -69,7 +69,7 @@ test('brochure Worker requests clean attachment downloads and displays a friendl
 
   assert.equal(result.response.status, 302);
   assert.equal(result.response.headers.get('Location'),
-    'https://demo.supabase.co/storage/v1/object/sign/brochures/private/company-profile.pdf?token=temporary');
+    'https://demo.supabase.co/storage/v1/object/sign/brochures/private/company-profile.pdf?token=temporary&download=Company+Profile.pdf');
   assert.deepEqual(JSON.parse(result.requests[1].options.body), {
     expiresIn: 60,
     download: 'Company Profile.pdf'

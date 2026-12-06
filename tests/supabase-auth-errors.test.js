@@ -26,13 +26,13 @@ function createStorage(entries = {}) {
 function getSupabaseHelpers(options = {}) {
   const location = {
     href: options.href || 'https://example.test/admin-api/dashboard.html',
-    pathname: '/admin-api/dashboard.html',
+    pathname: options.pathname || '/admin-api/dashboard.html',
     origin: 'https://example.test'
   };
   const window = {
     ISH_SUPABASE_CONFIG: {
       url: 'https://real-project.supabase.co',
-      anonKey: 'fixture-public-key'
+      anonKey: options.anonKey || 'fixture-public-key'
     },
     location,
     history: {
@@ -45,6 +45,9 @@ function getSupabaseHelpers(options = {}) {
     },
     localStorage: options.localStorage || createStorage(),
     sessionStorage: options.sessionStorage || createStorage(),
+    fetch: options.fetch || (() => Promise.resolve()),
+    Headers,
+    Request,
     supabase: {
       createClient: options.createClient || (() => ({ auth: {} }))
     }
@@ -125,6 +128,36 @@ test('admin pages share one PKCE client with a single configured storage key', (
   assert.equal(clientOptions.auth.persistSession, true);
   assert.strictEqual(clientOptions.auth.storage, storage);
   assert.equal((clientSource.match(/createClient\(/g) || []).length, 1);
+});
+
+test('publishable keys are sent only as apikey while authenticated JWT bearer tokens are preserved', async () => {
+  const apiKey = 'sb_publishable_test-fixture';
+  let clientOptions;
+  const calls = [];
+  const { helpers } = getSupabaseHelpers({
+    anonKey: apiKey,
+    fetch: async (_input, init) => {
+      calls.push(init.headers);
+      return new Response('ok');
+    },
+    createClient: (_url, _key, options) => {
+      clientOptions = options;
+      return { auth: {} };
+    }
+  });
+
+  helpers.getClient();
+  assert.equal(typeof clientOptions.global.fetch, 'function');
+  await clientOptions.global.fetch('https://real-project.supabase.co/rest/v1/listings', {
+    headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}` }
+  });
+  await clientOptions.global.fetch('https://real-project.supabase.co/rest/v1/listings', {
+    headers: { apikey: apiKey, Authorization: 'Bearer user-session-jwt' }
+  });
+
+  assert.equal(calls[0].get('apikey'), apiKey);
+  assert.equal(calls[0].get('Authorization'), null);
+  assert.equal(calls[1].get('Authorization'), 'Bearer user-session-jwt');
 });
 
 test('a blocked localStorage is reported and the OAuth callback remains available', () => {

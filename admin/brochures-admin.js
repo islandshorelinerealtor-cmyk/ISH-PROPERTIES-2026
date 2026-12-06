@@ -41,6 +41,7 @@
   let activeUploadTasks = 0;
   let coverPreparationQueue = Promise.resolve();
   const clientFor = () => window.ISHSupabase.getClient();
+  const storageUrls = window.IshSupabaseStorageUrl;
 
   function isCurrentView(token = state.viewToken) {
     return Boolean(state.router && state.router.isCurrent(token));
@@ -48,16 +49,6 @@
 
   function config() {
     return window.ISH_SUPABASE_CONFIG;
-  }
-
-  function normalizeStorageUrl(storageUrl) {
-    const base = new URL(config().url);
-    const url = new URL(storageUrl, base);
-    if (url.origin !== base.origin) throw new Error('Supabase returned an invalid Storage URL.');
-    const objectPath = url.pathname.match(/^\/(?:storage\/v1\/)?object\/(.+)$/);
-    if (!objectPath) throw new Error('Supabase returned an invalid Storage URL.');
-    url.pathname = `/storage/v1/object/${objectPath[1]}`;
-    return url.href;
   }
 
   function apiUrl(pathname, query) {
@@ -105,22 +96,7 @@
   }
 
   function safeDiagnosticUrl(value) {
-    if (!value) return '';
-    try {
-      const url = new URL(String(value), config().url);
-      if (!['http:', 'https:'].includes(url.protocol)) return '';
-      url.username = '';
-      url.password = '';
-      url.hash = '';
-      for (const [key] of url.searchParams) {
-        if (/token|key|signature|auth|cookie|secret|password/i.test(key)) {
-          url.searchParams.set(key, '[redacted]');
-        }
-      }
-      return url.href;
-    } catch {
-      return '';
-    }
+    return storageUrls.redactUrl(value, config().url);
   }
 
   function uploadRequestUrl(error, context) {
@@ -392,14 +368,13 @@
     const options = downloadName ? { download: downloadName } : {};
     const { data, error } = await clientFor().storage.from(bucket).createSignedUrl(path, 60, options);
     if (error) throw error;
-    const url = normalizeStorageUrl(data.signedUrl);
+    const url = storageUrls.normalizeObjectUrl(config().url, data.signedUrl);
     state.signedUrlCache.set(cacheKey, { url, expiresAt: Date.now() + 60 * 1000 });
     return url;
   }
 
   function publicCoverUrl(path) {
-    return new URL(`/storage/v1/object/public/brochure-covers/${String(path || '')
-      .split('/').map(encodeURIComponent).join('/')}`, config().url).href;
+    return storageUrls.buildObjectUrl(config().url, 'brochure-covers', path, 'public');
   }
 
   function confirmAction(message, confirmText = 'Delete') {
@@ -428,11 +403,7 @@
   }
 
   function resumableEndpoint() {
-    const hostname = new URL(config().url).hostname;
-    if (!/^[a-z0-9-]+\.supabase\.co$/i.test(hostname)) {
-      throw new Error('The Supabase project URL cannot be used for resumable uploads.');
-    }
-    return `https://${hostname.replace(/\.supabase\.co$/i, '.storage.supabase.co')}/storage/v1/upload/resumable`;
+    return storageUrls.resumableUploadUrl(config().url);
   }
 
   function abortError() {
@@ -597,10 +568,9 @@
     const retryDelays = [1000, 2000, 4000, 8000];
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const signedUploadRequestUrl = new URL(
-          `/storage/v1/object/upload/sign/brochures/${path.split('/').map(encodeURIComponent).join('/')}`,
-          config().url
-        ).href;
+        const signedUploadRequestUrl = storageUrls.buildObjectUrl(
+          config().url, 'brochures', path, 'uploadSign'
+        );
         let signedUpload;
         try {
           signedUpload = await clientFor().storage.from('brochures')
@@ -616,7 +586,7 @@
         }
         let signedUrl;
         try {
-          signedUrl = normalizeStorageUrl(data.signedUrl);
+          signedUrl = storageUrls.normalizeObjectUrl(config().url, data.signedUrl);
         } catch (error) {
           error.requestUrl = data.signedUrl || signedUploadRequestUrl;
           throw error;
@@ -682,8 +652,8 @@
 
     try {
       const objectPath = path || `${crypto.randomUUID()}.pdf`;
-      const url = new URL(`/storage/v1/object/${bucket}/${objectPath.split('/').map(encodeURIComponent).join('/')}`, config().url);
-      await uploadWithXhr(url.href, 'POST', file, {
+      const url = storageUrls.buildObjectUrl(config().url, bucket, objectPath, 'object');
+      await uploadWithXhr(url, 'POST', file, {
         apikey: config().anonKey,
         Authorization: `Bearer ${state.session.access_token}`,
         'Content-Type': contentType,
@@ -700,7 +670,10 @@
   async function removeObjects(bucket, paths) {
     const unique = [...new Set(paths.filter(Boolean))];
     if (!unique.length) return;
-    await rest(`/storage/v1/object/${bucket}`, { method: 'DELETE', body: { prefixes: unique } });
+    await rest(storageUrls.buildObjectUrl(config().url, bucket, null, 'object'), {
+      method: 'DELETE',
+      body: { prefixes: unique }
+    });
   }
 
   async function cleanupObjects(items, originalError) {
@@ -1458,7 +1431,7 @@
       const { data, error } = await clientFor().storage.from('brochures')
         .createSignedUrl(original.file_path, 60);
       if (error) throw new Error('The current PDF could not be opened to regenerate its cover.');
-      const response = await fetch(normalizeStorageUrl(data.signedUrl), { cache: 'no-store' });
+      const response = await fetch(storageUrls.normalizeObjectUrl(config().url, data.signedUrl), { cache: 'no-store' });
       if (!response.ok) throw new Error('The current PDF could not be downloaded to regenerate its cover.');
       const blob = await response.blob();
       if (blob.type !== 'application/pdf' || blob.size > 25 * 1024 * 1024) {
@@ -1741,7 +1714,7 @@
           const { data, error } = await clientFor().storage.from('brochures')
             .createSignedUrl(row.file_path, 60);
           if (error) throw error;
-          const response = await fetch(normalizeStorageUrl(data.signedUrl), { cache: 'no-store' });
+          const response = await fetch(storageUrls.normalizeObjectUrl(config().url, data.signedUrl), { cache: 'no-store' });
           if (!response.ok) throw new Error('The PDF could not be downloaded for cover generation.');
           const pdfBlob = await response.blob();
           if (pdfBlob.type !== 'application/pdf' || pdfBlob.size > 25 * 1024 * 1024) {

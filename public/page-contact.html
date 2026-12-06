@@ -197,17 +197,19 @@
               <div class="sec-title">
                 <span class="sub-title before-none">Let’s talk property</span>
                 <div class="h2">Send us a message</div>
+                <p class="ish-required-note"><span aria-hidden="true">*</span> Required</p>
               </div>
               <!-- Contact Form -->
-              <form id="contact_form" class="ish-enquiry-form ish-contact-form" action="https://api.web3forms.com/submit" method="post" data-web3forms>
+              <form id="contact_form" class="ish-enquiry-form ish-contact-form" action="https://api.web3forms.com/submit" method="post" data-web3forms novalidate>
                 <div class="ish-contact-fields">
-                  <label>Full name<input name="name" class="form-control" type="text" placeholder="Your full name" required maxlength="120" autocomplete="name"></label>
-                  <label>Email<input name="email" class="form-control" type="email" placeholder="you@email.com" required maxlength="254" autocomplete="email"></label>
-                  <label>Phone<input name="phone" class="form-control" type="tel" placeholder="Your phone number" maxlength="40" autocomplete="tel"></label>
-                  <label>Subject<input name="subject" class="form-control" type="text" placeholder="What is this regarding?" maxlength="200"></label>
-                  <label class="ish-contact-message">Message<textarea name="message" class="form-control" rows="7" placeholder="How can we help you?" required maxlength="5000"></textarea></label>
+                  <label class="ish-contact-field ish-field-required"><span class="ish-contact-field-label">Full name <span class="ish-required-mark" aria-hidden="true">*</span></span><input id="ish-contact-name" name="name" class="form-control" type="text" placeholder="Your full name" required aria-required="true" aria-describedby="ish-contact-name-error" maxlength="120" autocomplete="name"><span id="ish-contact-name-error" class="ish-field-error" data-field-error aria-live="polite"></span></label>
+                  <label class="ish-contact-field ish-field-required"><span class="ish-contact-field-label">Email <span class="ish-required-mark" aria-hidden="true">*</span></span><input id="ish-contact-email" name="email" class="form-control" type="email" placeholder="you@email.com" required aria-required="true" aria-describedby="ish-contact-email-error" maxlength="254" autocomplete="email"><span id="ish-contact-email-error" class="ish-field-error" data-field-error aria-live="polite"></span></label>
+                  <label class="ish-contact-field"><span class="ish-contact-field-label">Phone (optional)</span><input id="ish-contact-phone" name="phone" class="form-control" type="tel" placeholder="Your phone number" aria-describedby="ish-contact-phone-error" maxlength="40" autocomplete="tel"><span id="ish-contact-phone-error" class="ish-field-error" data-field-error aria-live="polite"></span></label>
+                  <label class="ish-contact-field"><span class="ish-contact-field-label">Subject (optional)</span><input id="ish-contact-subject" name="subject" class="form-control" type="text" placeholder="What is this regarding?" aria-describedby="ish-contact-subject-error" maxlength="200"><span id="ish-contact-subject-error" class="ish-field-error" data-field-error aria-live="polite"></span></label>
+                  <label class="ish-contact-field ish-contact-message ish-field-required"><span class="ish-contact-field-label">Message <span class="ish-required-mark" aria-hidden="true">*</span></span><textarea id="ish-contact-message" name="message" class="form-control" rows="7" placeholder="How can we help you?" required aria-required="true" aria-describedby="ish-contact-message-error" maxlength="5000"></textarea><span id="ish-contact-message-error" class="ish-field-error" data-field-error aria-live="polite"></span></label>
                 </div>
-                <label class="ish-consent"><input name="privacyConsent" type="checkbox" required><span>I agree to the <a href="/privacy-policy/">Privacy Policy</a> and consent to ISH Properties contacting me about this enquiry.</span></label>
+                <label class="ish-consent" data-consent-field><input id="ish-contact-consent" name="privacyConsent" type="checkbox" required aria-required="true" aria-describedby="ish-contact-consent-error"><span>I agree to the <a href="/privacy-policy/">Privacy Policy</a> and consent to Island Shoreline Ltd contacting me about my message.</span></label>
+                <p id="ish-contact-consent-error" class="ish-field-error ish-consent-error" data-consent-error aria-live="polite"></p>
                 <input class="ish-honeypot" type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true">
                 <button type="submit" class="btn-style-one mb-2 mb-sm-0 wow fadeInUp">Send message <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></button>
                 <p class="ish-form-feedback" role="status" aria-live="polite" tabindex="-1"></p>
@@ -246,7 +248,7 @@
                     </div>
                     <div class="text">
                       <div class="h5 mb-1">Visit anytime</div>
-                      <span>97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos</span>
+                      <a class="ish-business-address" href="https://www.google.com/maps/dir/?api=1&amp;destination=97%20Adeola%20Odeku%20St%2C%20Eti-Osa%2C%20Lagos%20106104%2C%20Lagos%2C%20Nigeria" target="_blank" rel="noopener noreferrer">97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos, Nigeria</a>
                     </div>
                   </li>
                 </ul>
@@ -262,6 +264,24 @@
         <iframe  class="map w-100"  src="https://maps.google.com/maps?width=100%25&amp;height=600&amp;hl=en&amp;q=97%20Adeola%20Odeku%20St,%20Eti-Osa,%20Lagos%20106104,%20Lagos&amp;t=&amp;z=14&amp;ie=UTF8&amp;iwloc=B&amp;output=embed"></iframe>
       </section>
       <!--End Map Section-->
+      <section class="li-map-section pt-80 pb-80" aria-labelledby="li-map-title">
+        <div class="auto-container">
+          <div class="sec-title">
+            <h2 class="h2 title" id="li-map-title">Find us</h2>
+            <p>Search our locations and get directions.</p>
+          </div>
+          <div class="li-map-frame" data-li-map-frame>
+            <div class="li-map-placeholder" data-li-map-placeholder>
+              <p>This map is provided by Google. Load it?</p>
+              <button class="theme-btn btn-style-one" type="button" data-li-map-load>Load map</button>
+            </div>
+          </div>
+          <div class="li-map-actions">
+            <a class="theme-btn btn-style-one" href="https://storage.googleapis.com/maps-solutions-2cvj9f0szs/locator-plus/gaox/locator-plus.html" target="_blank" rel="noopener noreferrer">Open full map</a>
+            <a class="theme-btn btn-style-one" data-li-map-directions href="#" target="_blank" rel="noopener noreferrer">Get directions</a>
+          </div>
+        </div>
+      </section>
 
       <!-- Main Footer -->
       <footer class="main-footer footer-style-one footer-shoreline">

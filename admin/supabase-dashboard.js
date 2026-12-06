@@ -1055,11 +1055,7 @@
     const config = window.ISH_SUPABASE_CONFIG;
     if (!config?.url || typeof value !== 'string') return null;
     try {
-      const url = new URL(value);
-      const prefix = `${new URL(config.url).origin}/storage/v1/object/public/listing-images/`;
-      if (!url.href.startsWith(prefix)) return null;
-      return url.pathname.slice('/storage/v1/object/public/listing-images/'.length)
-        .split('/').map(decodeURIComponent).join('/');
+      return window.IshSupabaseStorageUrl.objectPathFromUrl(config.url, 'listing-images', value);
     } catch {
       return null;
     }
@@ -1105,7 +1101,9 @@
           if (error) throw error;
           uploadedPaths.push(path);
           if (!isCurrentView(token)) throw new DOMException('The listing editor is no longer active.', 'AbortError');
-          images.push(clientFor().storage.from('listing-images').getPublicUrl(path).data.publicUrl);
+          images.push(window.IshSupabaseStorageUrl.buildObjectUrl(
+            window.ISH_SUPABASE_CONFIG.url, 'listing-images', path, 'public'
+          ));
         } else if (item.url) {
           images.push(item.url);
         }
@@ -1387,7 +1385,9 @@
         const { error: copyError } = await clientFor().storage.from('listing-images').copy(sourcePath, targetPath);
         if (copyError) throw copyError;
         copiedPaths.push(targetPath);
-        images.push(clientFor().storage.from('listing-images').getPublicUrl(targetPath).data.publicUrl);
+        images.push(window.IshSupabaseStorageUrl.buildObjectUrl(
+          window.ISH_SUPABASE_CONFIG.url, 'listing-images', targetPath, 'public'
+        ));
       }
       const { id: _sourceId, created_at: _createdAt, updated_at: _updatedAt, ...fields } = source;
       const { error: insertError } = await clientFor().from('listings').insert({
