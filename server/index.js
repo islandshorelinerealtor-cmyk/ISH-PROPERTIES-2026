@@ -1170,7 +1170,7 @@ function renderPropertyPage(html) {
   return replaceBalancedSection(html, 'project-details', section);
 }
 function renderSharedSuccessStory() {
-  return `<section class="funfact-section ish-success-story pt-80 pb-80" aria-labelledby="ish-success-story-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-success-story-title" class="h2 title">Our Success Story</h2><p class="ish-success-subtitle">210+ Satisfied Clients</p><p class="ish-success-description">Founded and registered in 2016</p></div><div class="ish-success-stats" role="list"><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="100" data-suffix="+">100+</span></div><div class="ish-success-label">Property Sold</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="210" data-suffix="+">210+</span></div><div class="ish-success-label">Satisfied Clients</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="135" data-suffix="K">135K</span></div><div class="ish-success-label">Solved Tickets</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="9" data-suffix="+">9+</span></div><div class="ish-success-label">Years of Experience</div></div></div></div></section>`;
+  return `<section class="funfact-section ish-success-story pt-80 pb-80" aria-labelledby="ish-success-story-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-success-story-title" class="h2 title">Our Success Story</h2><p class="ish-success-subtitle">210+ Satisfied Clients</p><p class="ish-success-description">Property guidance built around your goals</p></div><div class="ish-success-stats" role="list"><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="100" data-suffix="+">100+</span></div><div class="ish-success-label">Property Sold</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="210" data-suffix="+">210+</span></div><div class="ish-success-label">Satisfied Clients</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="135" data-suffix="K">135K</span></div><div class="ish-success-label">Solved Tickets</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="9" data-suffix="+">9+</span></div><div class="ish-success-label">Years of Experience</div></div></div></div></section>`;
 }
 function renderSharedServices() {
   return `<section class="services-section ish-services-section pt-80 pb-80" aria-labelledby="ish-services-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-services-title" class="h2 title"><span>Our</span> Services</h2></div><div class="ish-service-cards"><article class="ish-service-card ish-service-sales" role="img" aria-label="Property Sales and Investment Advisory"><div class="ish-service-card-content"><h3>Property Sales &amp; Investment Advisory</h3><p>We source and deliver premium residential, commercial, and mixed-use properties designed to meet the lifestyle and financial goals of our clients.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article><article class="ish-service-card ish-service-development" role="img" aria-label="Property Development"><div class="ish-service-card-content"><h3>Property Development</h3><p>From concept to completion, we develop real estate projects that reflect quality, sustainability, and long-term value.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article><article class="ish-service-card ish-service-management" role="img" aria-label="Estate Management"><div class="ish-service-card-content"><h3>Estate Management</h3><p>Our estate management solutions ensure safety, order, and long-lasting value for properties and communities under our care.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article></div></div></section>`;
@@ -1189,7 +1189,7 @@ function renderHomePage(html) {
   const heroStart = html.indexOf('<section class="hero-section"');
   if (heroStart < 0) return html;
   const search = `<section class="ish-home-search pt-50 pb-50"><div class="auto-container"><h2 class="h3 title">Find Your Perfect Home</h2><p class="ish-home-search-subtitle">Search properties by location, price and type.</p>${renderListingSearch({}, '/grid-layout/')}</div></section>`;
-  const story = 'Founded and registered in 2016, Island Shoreline Property Ltd has grown to become one of the fastest-growing and most trusted real estate brands in Nigeria. Over the years, we have built a strong reputation for integrity, reliability, and excellence—values that guide every project we deliver and every client we serve.';
+  const story = 'We help clients find considered property and investment opportunities, with clear advice and responsive support throughout their search.';
   const values = 'Integrity: We maintain transparency, honesty, and professionalism in all our dealings. Excellence: We strive to exceed expectations in the quality of our services and developments. Client focus: Our clients are at the heart of everything we do. Their satisfaction and success drive our operations. Innovation: We embrace modern solutions and strategies that enhance the real estate journey for our clients.';
   const vision = 'To be a leading real estate brand in Africa, recognized for redefining property investment and delivering exceptional value to clients and investors.';
   const about = `<section class="about-section fix pt-120 pb-120"><div class="auto-container"><div class="row g-4 align-items-center"><div class="col-xl-5"><div class="sec-title"><div class="h6 sub-title">About Us</div><h2 class="h2 title"><span>About</span> Island Shoreline Property Ltd</h2></div><div class="default-tabs tabs-box"><div class="tab-btns tab-buttons"><button data-tab="#home-about-who" class="tab-btn active-btn">Who we are</button><button data-tab="#home-about-values" class="tab-btn">Our values</button><button data-tab="#home-about-vision" class="tab-btn">Our vision</button></div><div class="tabs-content"><div class="tab active-tab" id="home-about-who"><p>${escapeXml(story)}</p></div><div class="tab" id="home-about-values"><p>${escapeXml(values)}</p><ul class="list-style-two"><li>+ Integrity</li><li>+ Excellence</li><li>+ Client focus</li><li>+ Innovation</li></ul></div><div class="tab" id="home-about-vision"><p>${escapeXml(vision)}</p></div></div></div><a href="/about/" class="btn-style-two">More About Us</a></div><div class="col-xl-7"><div class="about-image-content-box"><div class="circle-text-wrap"><img class="circle-text" src="/images/ish-properties-logo.svg" alt="Island Shoreline Properties logo"></div><img class="w-100" src="/images/resource/island-shoreline-property.webp" alt="Modern residential building"></div></div></div></div></section>`;
@@ -1615,7 +1615,7 @@ app.get('/sitemap.xml', (_req, res) => {
 });
 app.get('/sitemap-pages.xml', (_req, res) => {
   const entries = [
-    '/', '/about/', '/brochures/', '/contact/', '/blog/', '/grid-layout/', '/list-layout/', '/map-view/',
+    '/', '/about/', '/brochures/', '/contact/', '/blog/', '/grid-layout/',
     '/privacy-policy/', '/terms-of-use/',
     ...propertyAreas.map(area => `/areas/${area.slug}/`)
   ].map(pagePath => ({ path: pagePath }));
@@ -1766,6 +1766,12 @@ function normalizePublicBranding(html, requestPath) {
     return marker;
   });
   if (!isLegalPage) normalized = normalizeBrandCopy(normalized);
+  if (requestPath !== '/about/') {
+    normalized = normalized.replace(
+      /Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria\./g,
+      'Island Shoreline Ltd.'
+    );
+  }
   normalized = normalized.replace(/<img\b(?=[^>]*\bclass=["'][^"']*\bcircle-text\b)[^>]*>/gi, image =>
     image.replace(/\s+alt=(["'])[^"']*\1/i, ' alt=""')
       .replace(/\s+aria-hidden=(["'])[^"']*\1/i, '')
@@ -1831,7 +1837,7 @@ function setMeta(html, title, description, image, url, options = {}) {
     catch { return '/'; }
   })();
   const pageTitle = requestPath === '/'
-    ? `${siteConfig.brand.name} | Real Estate in Lagos, Nigeria`
+    ? `Lagos Real Estate & Property | ${siteConfig.brand.name}`
     : formatPageTitle(title);
   const plainDescription = normalizeBrandCopy(description || `Explore ${title || siteConfig.brand.name} with ${siteConfig.brand.name}.`)
     .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1918,7 +1924,8 @@ function setMeta(html, title, description, image, url, options = {}) {
     `<meta name="twitter:description" content="${escapeXml(metaDescription)}">`,
     `<meta name="twitter:image" content="${escapeXml(imageUrl)}">`,
     `<meta name="twitter:image:alt" content="${escapeXml(imageAlt)}">`,
-    ...(options.noindex || requestPath === '/404.html' ? ['<meta name="robots" content="noindex, nofollow">'] : [])
+    ...(options.noindex || ['/404.html', '/property.html', '/list-layout/', '/map-view/'].includes(requestPath)
+      ? ['<meta name="robots" content="noindex, nofollow">'] : [])
   ].join('');
   const organizationJsonLd = JSON.stringify({
     '@context': 'https://schema.org',
@@ -2130,10 +2137,10 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
     const seo = getSection('seo').pages?.[pageKey] || {};
     const baseTitle = areaPage ? `Buy Property in ${areaPage.name}` : ({
       home: 'Home',
-      about: 'About',
-      brochures: 'Brochures',
-      contact: 'Contact',
-      listings: req.path === '/grid-layout/' ? 'Grid layout' : req.path === '/list-layout/' ? 'List layout' : req.path === '/map-view/' ? 'Map view' : 'Listings',
+      about: 'About Us',
+      brochures: 'Company Profile & Brochures',
+      contact: 'Contact Us',
+      listings: req.path === '/grid-layout/' ? 'Lagos Properties for Sale' : req.path === '/list-layout/' ? 'List layout' : req.path === '/map-view/' ? 'Map view' : 'Listings',
       property: 'Property details',
       listing: 'Property details',
       blog: 'Blog',
@@ -2143,11 +2150,11 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       notFound: 'Page Not Found'
     }[pageKey]);
     const defaultDescriptions = {
-      home: 'Explore Lagos properties, investment opportunities and real estate advisory services with Island Shoreline Property Ltd.',
-      about: 'Learn about Island Shoreline Property Ltd, a Lagos real estate brand founded in 2016.',
-      brochures: 'Download our property, estate and programme brochures.',
-      contact: 'Contact Island Shoreline Property Ltd for property sales, investment advisory and estate management enquiries.',
-      listings: 'Browse available properties in Lagos and Nigeria with Island Shoreline Property Ltd.',
+      home: "Explore homes and investment property in Lagos. Browse current listings and speak with Island Shoreline's real estate team.",
+      about: 'Learn about Island Shoreline, our Lagos property team, experience and services in sales, investment advisory and estate management.',
+      brochures: "View Island Shoreline's company profile and available property, estate and investment brochures for Nigeria and selected markets.",
+      contact: 'Contact our Lagos real estate team about buying property, investment advice or estate management. Call, email or send an enquiry.',
+      listings: 'Browse homes and investment properties in Lagos, filter current listings by area and price, and contact Island Shoreline to enquire.',
       property: 'View property details, amenities, location and enquiry information from Island Shoreline Property Ltd.',
       area: 'Explore current property listings in Lagos with Island Shoreline Ltd.',
       blog: 'Read property market news and real estate insights from Island Shoreline Property Ltd.',
@@ -2159,7 +2166,7 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       privacy: 'Learn how ISH Properties collects, uses, protects and retains personal information on this website.',
       terms: 'Read the terms that apply to use of the ISH Properties website and its property information.'
     };
-    const description = seo.description || areaPage?.intro || descriptions[pageKey] || settings.tagline || 'Island Shoreline Property Ltd - real estate in Nigeria.';
+    const description = seo.description || areaPage?.seoDescription || areaPage?.intro || descriptions[pageKey] || settings.tagline || 'Island Shoreline Property Ltd - real estate in Nigeria.';
     if (pageKey === 'home') html = renderHomePage(html);
     if (pageKey === 'listings') html = renderListingPage(html, req);
     if (pageKey === 'area' && areaPage) {

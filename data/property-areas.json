@@ -2,21 +2,25 @@
   {
     "slug": "victoria-island",
     "name": "Victoria Island",
-    "intro": "Explore homes and investment properties in Victoria Island. Browse current listings and contact Island Shoreline about your property search."
+    "intro": "Explore homes and investment properties in Victoria Island. Browse current listings and contact Island Shoreline about your property search.",
+    "seoDescription": "Browse properties for sale in Victoria Island, Lagos. Compare current listings and contact Island Shoreline about buying property there."
   },
   {
     "slug": "banana-island",
     "name": "Banana Island",
-    "intro": "Explore properties in Banana Island. Review current listings and contact Island Shoreline to discuss a property enquiry."
+    "intro": "Explore properties in Banana Island. Review current listings and contact Island Shoreline to discuss a property enquiry.",
+    "seoDescription": "Explore property for sale in Banana Island, Lagos. View current listings and contact Island Shoreline about buying property there."
   },
   {
     "slug": "ikoyi",
     "name": "Ikoyi",
-    "intro": "Browse available properties in Ikoyi and contact Island Shoreline for help with your property search."
+    "intro": "Browse available properties in Ikoyi and contact Island Shoreline for help with your property search.",
+    "seoDescription": "Browse homes and investment property for sale in Ikoyi, Lagos. See current listings and contact Island Shoreline about buying property there."
   },
   {
     "slug": "lekki",
     "name": "Lekki",
-    "intro": "Explore homes and investment properties in Lekki. View current listings and get in touch with Island Shoreline."
+    "intro": "Explore homes and investment properties in Lekki. View current listings and get in touch with Island Shoreline.",
+    "seoDescription": "Explore properties for sale in Lekki, Lagos. Compare current listings and contact Island Shoreline about buying property there."
   }
 ]

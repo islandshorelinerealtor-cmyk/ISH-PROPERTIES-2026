@@ -13,6 +13,18 @@ const {
 
 const root = path.resolve(__dirname, '..');
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'ish-static-build-output-'));
+const escapeAttribute = value => String(value).replace(/[&<>"']/g, character => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&apos;'
+})[character]);
+const assertPageMetadata = (html, title, description) => {
+  assert.ok(html.includes(`<title>${escapeAttribute(title)}</title>`), `Unexpected page title: ${title}`);
+  assert.ok(html.includes(`<meta name="description" content="${escapeAttribute(description)}">`),
+    `Unexpected meta description: ${title}`);
+};
 test.after(() => fs.rmSync(output, { recursive: true, force: true }));
 const buildCommit = process.env.WORKERS_CI_COMMIT_SHA ||
   process.env.CLOUDFLARE_BUILD_GIT_COMMIT_SHA || 'a'.repeat(40);
@@ -85,7 +97,27 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const notFound = fs.readFileSync(path.join(output, '404.html'), 'utf8');
   const version = fs.readFileSync(path.join(output, 'version.txt'), 'utf8').trim();
 
-  assert.match(home, /Island Shoreline Ltd \| Real Estate in Lagos, Nigeria/);
+  assertPageMetadata(
+    home,
+    'Lagos Real Estate & Property | Island Shoreline Ltd',
+    "Explore homes and investment property in Lagos. Browse current listings and speak with Island Shoreline's real estate team."
+  );
+  assertPageMetadata(
+    about,
+    'About Us | Island Shoreline Ltd',
+    'Learn about Island Shoreline, our Lagos property team, experience and services in sales, investment advisory and estate management.'
+  );
+  const brochures = fs.readFileSync(path.join(output, 'brochures.html'), 'utf8');
+  assertPageMetadata(
+    brochures,
+    'Company Profile & Brochures | Island Shoreline Ltd',
+    "View Island Shoreline's company profile and available property, estate and investment brochures for Nigeria and selected markets."
+  );
+  assertPageMetadata(
+    contact,
+    'Contact Us | Island Shoreline Ltd',
+    'Contact our Lagos real estate team about buying property, investment advice or estate management. Call, email or send an enquiry.'
+  );
   assert.match(home, /"analytics":\{"gtmId":"GTM-TEST123"\}/);
   assert.match(home, />Listings</);
   assert.match(home, /<a href="\/brochures\/">Brochures<\/a>/);
@@ -107,6 +139,27 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(routes.routes['/about/'], '/page-about.html');
   assert.equal(routes.routes['/brochures/'], '/brochures.html');
   assert.equal(routes.routes['/contact/'], '/page-contact.html');
+  assert.equal(routes.routes['/projects/'], '/routes/grid-layout.html');
+  const gridListings = fs.readFileSync(path.join(output, 'routes', 'grid-layout.html'), 'utf8');
+  assertPageMetadata(
+    gridListings,
+    'Lagos Properties for Sale | Island Shoreline Ltd',
+    'Browse homes and investment properties in Lagos, filter current listings by area and price, and contact Island Shoreline to enquire.'
+  );
+  const listListings = fs.readFileSync(path.join(output, 'routes', 'list-layout.html'), 'utf8');
+  const mapListings = fs.readFileSync(path.join(output, 'routes', 'map-view.html'), 'utf8');
+  const propertyTemplate = fs.readFileSync(path.join(output, 'property.html'), 'utf8');
+  for (const page of [listListings, mapListings, propertyTemplate]) {
+    assert.match(page, /<meta name="robots" content="noindex, nofollow">/);
+  }
+  assert.match(pageSitemap, /<loc>https:\/\/islandshoreline\.org\/grid-layout\/<\/loc>/);
+  assert.doesNotMatch(pageSitemap, /\/(?:list-layout|map-view)\/|\/property\.html|\/projects\/|\/location\/|\/feature\/|\/property-feature\//);
+  const foundingFooter = 'Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria.';
+  assert.ok(about.includes(foundingFooter));
+  assert.ok(!home.includes(foundingFooter));
+  assert.ok(!contact.includes(foundingFooter));
+  assert.ok(!brochures.includes(foundingFooter));
+  assert.ok(!gridListings.includes(foundingFooter));
   assert.equal(routes.routes['/citizenship/dominica/'], '/routes/citizenship/dominica.html');
   const propertyAreas = JSON.parse(fs.readFileSync(path.join(root, 'data', 'property-areas.json'), 'utf8'));
   const areaListingEngine = fs.readFileSync(path.join(output, 'assets', 'js', 'listings-engine.js'), 'utf8');
@@ -116,15 +169,24 @@ test('Cloudflare export renders the current pages and static deployment data', a
     const page = fs.readFileSync(pagePath, 'utf8');
     const whatsappUrl = `https://wa.me/2349091717821?text=${encodeURIComponent(`Hi, I'm interested in properties in ${area.name}.`).replace(/'/g, '%27')}`;
     assert.equal(routes.routes[route], `/routes/areas/${area.slug}.html`);
+    assertPageMetadata(
+      page,
+      `Buy Property in ${area.name} | Island Shoreline Ltd`,
+      area.seoDescription
+    );
+    assert.ok(area.seoDescription.length <= 155, `${area.name} meta description exceeds 155 characters`);
     assert.ok(page.includes(`<h1 class="h1 title">Buy Property in ${area.name}</h1>`));
     assert.ok(page.includes(`data-area-filter="${area.name}"`));
     assert.match(page, /src="\/assets\/js\/listings-engine\.js"/);
     assert.doesNotMatch(page, /leaflet(?:\.js|\.css)/i);
     assert.equal(page.split(whatsappUrl).length - 1, 2);
     assert.ok(pageSitemap.includes(`<loc>https://islandshoreline.org${route}</loc>`));
+    assert.ok(!page.includes(foundingFooter), `${area.name} page repeats the full founding footer sentence`);
   }
   assert.match(areaListingEngine, /search: app\.dataset\.areaFilter \|\| query\.get\('q'\)/);
   assert.match(areaListingEngine, /!current\.has\('q'\) && app\.dataset\.areaFilter/);
+  assert.match(areaListingEngine, /Tell us what you.re looking for in \$\{escapeHtml\(area\)\} and we.ll send you options\./);
+  assert.match(areaListingEngine, /href="\$\{escapeHtml\(areaWhatsappHref \|\| '\/contact\/'\)\}"/);
   for (const [source, destination] of [
     ['/location/victoria-island-lagos/', '/grid-layout/?q=victoria%20island%20lagos'],
     ['/location/banana-island/', '/grid-layout/?q=banana%20island'],
@@ -168,6 +230,9 @@ test('Cloudflare export renders the current pages and static deployment data', a
     );
   }
   assert.ok(redirectRules.some(rule => rule.source === '/category/*' && rule.destination === '/blog/'));
+  assert.ok(redirectRules.some(rule =>
+    rule.source === '/category/for-sale/' && rule.destination === '/grid-layout/' && rule.status === 301
+  ));
   const locationSource = new URL(
     '/location/victoria-island-lagos/?utm_source=legacy',
     'https://islandshoreline.org'
@@ -228,6 +293,9 @@ test('Cloudflare export renders the current pages and static deployment data', a
   collectHtmlFiles(output);
   for (const htmlFile of builtHtmlFiles) {
     const html = fs.readFileSync(htmlFile, 'utf8');
+    if (path.resolve(htmlFile) !== path.resolve(output, 'page-about.html')) {
+      assert.ok(!html.includes(foundingFooter), `${path.relative(output, htmlFile)} repeats the full founding footer sentence`);
+    }
     assert.match(html, /rel="icon" href="\/favicon\.ico" sizes="any"/, path.relative(output, htmlFile));
     assert.match(html, /rel="icon" type="image\/png" sizes="32x32" href="\/favicon-32x32\.png"/);
     assert.match(html, /rel="icon" type="image\/png" sizes="16x16" href="\/favicon-16x16\.png"/);

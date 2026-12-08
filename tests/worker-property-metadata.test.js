@@ -24,6 +24,8 @@ function createEnvironment(listings) {
         if (pathname === '/404.html') {
           return new Response('<!doctype html><html><head><meta name="robots" content="noindex"></head><body>Not found</body></html>');
         }
+        if (pathname === '/ish-redirect-map.json') return responseJson([]);
+        if (pathname === '/ish-static-routes.json') return responseJson({ routes: {} });
         return new Response('Not found', { status: 404 });
       }
     },
@@ -86,6 +88,21 @@ test('unknown property slugs return a noindex 404 rather than the property templ
 
   assert.equal(response.status, 404);
   assert.match(response.headers.get('X-Robots-Tag'), /noindex/);
+});
+
+test('unmapped taxonomy archive URLs return a noindex 404', async () => {
+  const { handleRequest } = await import('../worker/index.mjs');
+  for (const pathname of ['/location/city-center/', '/feature/store/', '/property-feature/store/']) {
+    const response = await withWorkerGlobals(
+      env => handleRequest(new Request(`https://islandshoreline.org${pathname}`, {
+        headers: { Accept: 'text/html' }
+      }), env),
+      []
+    );
+
+    assert.equal(response.status, 404, pathname);
+    assert.match(response.headers.get('X-Robots-Tag'), /noindex/, pathname);
+  }
 });
 
 test('property listings without a cover image use the share image on the request origin', async () => {

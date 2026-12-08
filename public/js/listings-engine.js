@@ -154,7 +154,12 @@
 
   function renderEmpty() {
     const area = app.dataset.areaLabel;
-    results.innerHTML = `<div class="ish-listing-message"><div class="ish-empty-icon" aria-hidden="true"><i class="fa-solid fa-house-circle-exclamation"></i></div><h2>${area ? `No properties currently listed in ${escapeHtml(area)}` : 'No properties available yet'}</h2><p>${area ? 'Please check back soon for new listings in this area.' : 'New listings are coming soon. Contact us to hear about current availability.'}</p><a class="btn-style-two" href="/contact/">Contact us</a></div>`;
+    const areaWhatsappLink = area && document.querySelector('.ish-area-whatsapp-cta');
+    const areaWhatsappHref = areaWhatsappLink?.getAttribute('href');
+    const followUp = area
+      ? `<p>Tell us what you're looking for in ${escapeHtml(area)} and we'll send you options.</p><a class="btn-style-one" href="${escapeHtml(areaWhatsappHref || '/contact/')}" target="_blank" rel="noopener noreferrer">WhatsApp us about ${escapeHtml(area)}</a>`
+      : '<p>New listings are coming soon. Contact us to hear about current availability.</p><a class="btn-style-two" href="/contact/">Contact us</a>';
+    results.innerHTML = `<div class="ish-listing-message"><div class="ish-empty-icon" aria-hidden="true"><i class="fa-solid fa-house-circle-exclamation"></i></div><h2>${area ? `No properties currently listed in ${escapeHtml(area)}` : 'No properties available yet'}</h2>${followUp}</div>`;
   }
 
   function renderPagination(total, page) {
