@@ -1,0 +1,22 @@
+[
+  {
+    "slug": "victoria-island",
+    "name": "Victoria Island",
+    "intro": "Explore homes and investment properties in Victoria Island. Browse current listings and contact Island Shoreline about your property search."
+  },
+  {
+    "slug": "banana-island",
+    "name": "Banana Island",
+    "intro": "Explore properties in Banana Island. Review current listings and contact Island Shoreline to discuss a property enquiry."
+  },
+  {
+    "slug": "ikoyi",
+    "name": "Ikoyi",
+    "intro": "Browse available properties in Ikoyi and contact Island Shoreline for help with your property search."
+  },
+  {
+    "slug": "lekki",
+    "name": "Lekki",
+    "intro": "Explore homes and investment properties in Lekki. View current listings and get in touch with Island Shoreline."
+  }
+]

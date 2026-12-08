@@ -39,6 +39,7 @@ const supabaseClientVersion = crypto.createHash('sha256')
   .digest('hex')
   .slice(0, 12);
 const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
+const propertyAreas = JSON.parse(fs.readFileSync(path.join(root, 'data', 'property-areas.json'), 'utf8'));
 const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
 const brandAssets = JSON.parse(fs.readFileSync(path.join(root, 'data', 'brand-assets.json'), 'utf8'));
 const staticApiPath = '/ish-static-api.json';
@@ -71,6 +72,7 @@ const coreRoutes = [
   ['/about/', 'page-about.html'],
   ['/brochures/', 'brochures.html'],
   ['/contact/', 'page-contact.html'],
+  ...propertyAreas.map(area => [`/areas/${area.slug}/`, `routes/areas/${area.slug}.html`]),
   ['/grid-layout/', 'routes/grid-layout.html'],
   ['/list-layout/', 'routes/list-layout.html'],
   ['/map-view/', 'routes/map-view.html'],

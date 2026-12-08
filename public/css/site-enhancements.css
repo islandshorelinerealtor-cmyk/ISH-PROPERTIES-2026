@@ -286,6 +286,50 @@
 .ish-whatsapp-float:focus-visible::after {
   opacity: 1;
 }
+.ish-area-page-intro {
+  margin: 0 auto 36px;
+  max-width: 860px;
+  text-align: center;
+}
+.ish-area-page-intro > p {
+  margin: 0 auto 22px;
+  max-width: 720px;
+}
+.ish-area-page-cta,
+.ish-area-page-bottom-cta {
+  display: flex;
+  justify-content: center;
+}
+.ish-area-page-bottom-cta {
+  margin-top: 32px;
+}
+.ish-area-whatsapp-cta {
+  align-items: center;
+  background: #25d366;
+  border: 2px solid #25d366;
+  border-radius: 12px;
+  color: #fff;
+  display: inline-flex;
+  font-size: 1.1rem;
+  font-weight: 700;
+  justify-content: center;
+  max-width: 520px;
+  min-height: 64px;
+  padding: 14px 24px;
+  text-align: center;
+  text-decoration: none;
+  width: 100%;
+}
+.ish-area-whatsapp-cta:hover,
+.ish-area-whatsapp-cta:focus-visible {
+  background: #1eae55;
+  border-color: #1eae55;
+  color: #fff;
+}
+.ish-area-whatsapp-cta:focus-visible {
+  outline: 3px solid #171717;
+  outline-offset: 3px;
+}
 .ish-cookie-banner {
   align-items: center;
   background: #fff;

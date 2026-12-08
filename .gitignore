@@ -17,6 +17,7 @@ secrets/
 private/
 data/*
 !data/site-config.json
+!data/property-areas.json
 !data/countries.json
 !data/nav.json
 !data/redirect-map.csv

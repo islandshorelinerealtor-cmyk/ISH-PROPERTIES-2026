@@ -120,7 +120,7 @@
       amenities: cleanValues(query.getAll('amenities')),
       features: cleanValues(query.getAll('features')),
       labels: cleanValues(query.getAll('labels')),
-      search: query.get('q') || '',
+      search: app.dataset.areaFilter || query.get('q') || '',
       mapBounds: query.get('mapBounds') || ''
     };
   }
@@ -153,7 +153,8 @@
   }
 
   function renderEmpty() {
-    results.innerHTML = '<div class="ish-listing-message"><div class="ish-empty-icon" aria-hidden="true"><i class="fa-solid fa-house-circle-exclamation"></i></div><h2>No properties available yet</h2><p>New listings are coming soon. Contact us to hear about current availability.</p><a class="btn-style-two" href="/contact/">Contact us</a></div>';
+    const area = app.dataset.areaLabel;
+    results.innerHTML = `<div class="ish-listing-message"><div class="ish-empty-icon" aria-hidden="true"><i class="fa-solid fa-house-circle-exclamation"></i></div><h2>${area ? `No properties currently listed in ${escapeHtml(area)}` : 'No properties available yet'}</h2><p>${area ? 'Please check back soon for new listings in this area.' : 'New listings are coming soon. Contact us to hear about current availability.'}</p><a class="btn-style-two" href="/contact/">Contact us</a></div>`;
   }
 
   function renderPagination(total, page) {
@@ -306,6 +307,7 @@
     for (const name of ['category', 'labels', 'q', 'mapBounds']) {
       for (const value of current.getAll(name)) query.append(name, value);
     }
+    if (!current.has('q') && app.dataset.areaFilter) query.set('q', app.dataset.areaFilter);
     query.set('sort', current.get('sort') || 'newest');
     setUrl(query);
     render();

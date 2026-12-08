@@ -81,6 +81,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const headers = fs.readFileSync(path.join(output, '_headers'), 'utf8');
   const robots = fs.readFileSync(path.join(output, 'robots.txt'), 'utf8');
   const sitemap = fs.readFileSync(path.join(output, 'sitemap.xml'), 'utf8');
+  const pageSitemap = fs.readFileSync(path.join(output, 'sitemap-pages.xml'), 'utf8');
   const notFound = fs.readFileSync(path.join(output, '404.html'), 'utf8');
   const version = fs.readFileSync(path.join(output, 'version.txt'), 'utf8').trim();
 
@@ -107,6 +108,31 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(routes.routes['/brochures/'], '/brochures.html');
   assert.equal(routes.routes['/contact/'], '/page-contact.html');
   assert.equal(routes.routes['/citizenship/dominica/'], '/routes/citizenship/dominica.html');
+  const propertyAreas = JSON.parse(fs.readFileSync(path.join(root, 'data', 'property-areas.json'), 'utf8'));
+  const areaListingEngine = fs.readFileSync(path.join(output, 'assets', 'js', 'listings-engine.js'), 'utf8');
+  for (const area of propertyAreas) {
+    const route = `/areas/${area.slug}/`;
+    const pagePath = path.join(output, 'routes', 'areas', `${area.slug}.html`);
+    const page = fs.readFileSync(pagePath, 'utf8');
+    const whatsappUrl = `https://wa.me/2349091717821?text=${encodeURIComponent(`Hi, I'm interested in properties in ${area.name}.`).replace(/'/g, '%27')}`;
+    assert.equal(routes.routes[route], `/routes/areas/${area.slug}.html`);
+    assert.ok(page.includes(`<h1 class="h1 title">Buy Property in ${area.name}</h1>`));
+    assert.ok(page.includes(`data-area-filter="${area.name}"`));
+    assert.match(page, /src="\/assets\/js\/listings-engine\.js"/);
+    assert.doesNotMatch(page, /leaflet(?:\.js|\.css)/i);
+    assert.equal(page.split(whatsappUrl).length - 1, 2);
+    assert.ok(pageSitemap.includes(`<loc>https://islandshoreline.org${route}</loc>`));
+  }
+  assert.match(areaListingEngine, /search: app\.dataset\.areaFilter \|\| query\.get\('q'\)/);
+  assert.match(areaListingEngine, /!current\.has\('q'\) && app\.dataset\.areaFilter/);
+  for (const [source, destination] of [
+    ['/location/victoria-island-lagos/', '/grid-layout/?q=victoria%20island%20lagos'],
+    ['/location/banana-island/', '/grid-layout/?q=banana%20island'],
+    ['/location/ikoyi-i/', '/grid-layout/?q=ikoyi%20i'],
+    ['/location/ikoyi-ii/', '/grid-layout/?q=ikoyi%20ii']
+  ]) {
+    assert.ok(redirectRules.some(rule => rule.source === source && rule.destination === destination));
+  }
   assert.ok(redirectRules.some(rule =>
     rule.source === '/location/victoria-island-lagos/' &&
     rule.destination === '/grid-layout/?q=victoria%20island%20lagos' &&

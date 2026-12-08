@@ -37,6 +37,7 @@ const {
 } = require('./session-config');
 const siteConfig = require('../data/site-config.json');
 const brandAssets = require('../data/brand-assets.json');
+const propertyAreas = require('../data/property-areas.json');
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -950,7 +951,7 @@ function cleanInternalHref(value) {
     url.pathname = `${url.pathname.replace(/\.html$/i, '')}/`;
   } else if (/^\/(?:listing|listings)\/[^/]+\/?$/i.test(url.pathname)) {
     url.pathname = `/property/${url.pathname.split('/').filter(Boolean).pop()}/`;
-  } else if (/^\/(?:about|contact|blog|grid-layout|list-layout|map-view|privacy-policy|terms-of-use|citizenship\/[^/]+|residency\/[^/]+|property\/[^/]+)$/.test(url.pathname)) {
+  } else if (/^\/(?:about|contact|blog|grid-layout|list-layout|map-view|privacy-policy|terms-of-use|citizenship\/[^/]+|residency\/[^/]+|property\/[^/]+|areas\/[^/]+)$/.test(url.pathname)) {
     url.pathname += '/';
   }
   return `${url.pathname}${url.search}${url.hash}`;
@@ -1056,16 +1057,33 @@ function filterListings(items, query) {
   else if (sort === 'bathrooms') filtered.sort((a, b) => Number(b.baths || 0) - Number(a.baths || 0));
   return filtered;
 }
-function renderListingPage(html, req) {
+function renderListingPage(html, req, options = {}) {
   const defaultLayout = req.path === '/list-layout.html' || req.path === '/listings-list.html'
     ? 'list'
     : req.path === '/map-view.html' || req.path === '/listings-map.html'
       ? 'half_map'
       : 'grid-3';
-  const title = defaultLayout === 'list' ? 'List layout' : defaultLayout === 'half_map' ? 'Map view' : 'Grid layout';
+  const title = options.title || (defaultLayout === 'list' ? 'List layout' : defaultLayout === 'half_map' ? 'Map view' : 'Grid layout');
+  const areaName = options.areaName || '';
+  const areaFilter = options.areaFilter || '';
+  const areaCta = areaName
+    ? `<a class="ish-area-whatsapp-cta" href="https://wa.me/2349091717821?text=${encodeURIComponent(`Hi, I'm interested in properties in ${areaName}.`).replace(/'/g, '%27')}" target="_blank" rel="noopener noreferrer">WhatsApp about properties in ${escapeXml(areaName)}</a>`
+    : '';
+  const areaIntro = areaName
+    ? `<div class="ish-area-page-intro"><p>${escapeXml(options.intro || '')}</p><div class="ish-area-page-cta">${areaCta}</div></div>`
+    : '';
+  const areaBottomCta = areaName ? `<div class="ish-area-page-bottom-cta">${areaCta}</div>` : '';
+  const areaFilterAttributes = areaFilter
+    ? ` data-area-filter="${escapeXml(areaFilter)}" data-area-label="${escapeXml(areaName)}"`
+    : '';
+  const mapAssets = areaName ? '' : `
+  <link rel="stylesheet" href="/assets/css/leaflet.css">
+  <link rel="stylesheet" href="/assets/css/MarkerCluster.Default.css">
+  <script defer src="/assets/js/leaflet.js"></script><script defer src="/assets/js/leaflet.markercluster.js"></script>`;
   const section = `<section class="project-section ish-listing-section pt-80 pb-80">
     <div class="auto-container">
-      <div id="ish-listing-app" data-default-layout="${defaultLayout}">
+      ${areaIntro}
+      <div id="ish-listing-app" data-default-layout="${defaultLayout}"${areaFilterAttributes}>
         <form id="ish-listing-filters" class="ish-listing-filters">
           <label>Min price<select name="minPrice" data-price-min><option value="">No minimum</option></select></label>
           <label>Max price<select name="maxPrice" data-price-max><option value="">No maximum</option></select></label>
@@ -1087,7 +1105,7 @@ function renderListingPage(html, req) {
         <div class="ish-listing-toolbar">
           <div class="ish-results-summary"><a href="/">Home</a><span id="ish-result-count" aria-live="polite">0 results</span></div>
           <label class="ish-sort">Sort by<select id="ish-sort"><option value="newest">Newest</option><option value="lowest-price">Lowest price</option><option value="highest-price">Highest price</option><option value="largest-sq-ft">Largest sq ft</option><option value="lowest-sq-ft">Lowest sq ft</option><option value="bedrooms">Bedrooms</option><option value="bathrooms">Bathrooms</option></select></label>
-          <div class="ish-layout-toggle" role="group" aria-label="Listing layout">
+          <div class="ish-layout-toggle" role="group" aria-label="Listing layout"${areaName ? ' hidden' : ''}>
             <button type="button" data-layout="grid-3">Grid</button><button type="button" data-layout="list">List</button><button type="button" data-layout="half_map">Half Map</button>
           </div>
         </div>
@@ -1100,12 +1118,11 @@ function renderListingPage(html, req) {
         <nav id="ish-pagination" class="ish-pagination" aria-label="Property pages" hidden></nav>
         <div id="ish-listing-error" class="ish-listing-message" role="alert" hidden>Listings could not be loaded. Please try again later.</div>
       </div>
+      ${areaBottomCta}
     </div>
   </section>
-  <link rel="stylesheet" href="/css/listings.css">
-  <link rel="stylesheet" href="/assets/css/leaflet.css">
-  <link rel="stylesheet" href="/assets/css/MarkerCluster.Default.css">
-  <script defer src="/assets/js/leaflet.js"></script><script defer src="/assets/js/leaflet.markercluster.js"></script><script defer src="/js/listings-engine.js"></script>`;
+  <link rel="stylesheet" href="/css/listings.css">${mapAssets}
+  <script defer src="/js/listings-engine.js"></script>`;
   html = html.replace(/<section class="page-title"[\s\S]*?<\/section>/i, banner => banner
     .replace(/<(?:div|h1) class="(?:h1 )?title">[\s\S]*?<\/(?:div|h1)>/i, `<h1 class="h1 title">${title}</h1>`)
     .replace(/<li>[^<]*<\/li>\s*<\/ul>/i, `<li>${title}</li></ul>`));
@@ -1599,7 +1616,8 @@ app.get('/sitemap.xml', (_req, res) => {
 app.get('/sitemap-pages.xml', (_req, res) => {
   const entries = [
     '/', '/about/', '/brochures/', '/contact/', '/blog/', '/grid-layout/', '/list-layout/', '/map-view/',
-    '/privacy-policy/', '/terms-of-use/'
+    '/privacy-policy/', '/terms-of-use/',
+    ...propertyAreas.map(area => `/areas/${area.slug}/`)
   ].map(pagePath => ({ path: pagePath }));
   for (const row of db.prepare("SELECT slug, updated_at FROM content WHERE kind='post' AND status='Published' AND deleted_at IS NULL ORDER BY updated_at DESC").all()) {
     entries.push({ path: `/blog/${encodeURIComponent(row.slug)}/`, lastmod: row.updated_at });
@@ -1718,7 +1736,7 @@ app.use((req, res, next) => {
     const queryText = req.url.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
     return res.redirect(301, destination + (queryText && !destination.includes('?') ? `?${queryText}` : ''));
   }
-  if (/^\/(?:about|contact|blog|grid-layout|list-layout|map-view|privacy-policy|terms-of-use|citizenship\/[^/]+|residency\/[^/]+|property\/[^/]+)$/.test(requestedPath)) {
+  if (/^\/(?:about|contact|blog|grid-layout|list-layout|map-view|privacy-policy|terms-of-use|citizenship\/[^/]+|residency\/[^/]+|property\/[^/]+|areas\/[^/]+)$/.test(requestedPath)) {
     return res.redirect(301, `${requestedPath}/${req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}`);
   }
   if (requestedPath === '/404.html') return next();
@@ -2063,7 +2081,8 @@ const publicPageKeys = {
   '/page-project-details.html': 'property',
   '/blog.html': 'blog',
   '/news-grid.html': 'blog',
-  '/page-404.html': 'notFound'
+  '/page-404.html': 'notFound',
+  ...Object.fromEntries(propertyAreas.map(area => [`/areas/${area.slug}/`, 'area']))
 };
 const publicPageFiles = {
   '/': 'index.html',
@@ -2096,16 +2115,20 @@ const publicPageFiles = {
   '/page-project-details.html': 'page-project-details.html',
   '/blog.html': 'news-grid.html',
   '/news-grid.html': 'news-grid.html',
-  '/page-404.html': 'page-404.html'
+  '/page-404.html': 'page-404.html',
+  ...Object.fromEntries(propertyAreas.map(area => [`/areas/${area.slug}/`, 'page-projects.html']))
 };
 app.get(Object.keys(publicPageKeys), (req, res, next) => {
   const file = publicPageFiles[req.path];
   fs.readFile(path.join(siteDirectory, file), 'utf8', (error, html) => {
     if (error) return next(error);
     const pageKey = publicPageKeys[req.path];
+    const areaPage = pageKey === 'area'
+      ? propertyAreas.find(area => req.path === `/areas/${area.slug}/`)
+      : null;
     const settings = getSection('settings');
     const seo = getSection('seo').pages?.[pageKey] || {};
-    const baseTitle = {
+    const baseTitle = areaPage ? `Buy Property in ${areaPage.name}` : ({
       home: 'Home',
       about: 'About',
       brochures: 'Brochures',
@@ -2118,7 +2141,7 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       privacy: 'Privacy Policy',
       terms: 'Terms of Use',
       notFound: 'Page Not Found'
-    }[pageKey];
+    }[pageKey]);
     const defaultDescriptions = {
       home: 'Explore Lagos properties, investment opportunities and real estate advisory services with Island Shoreline Property Ltd.',
       about: 'Learn about Island Shoreline Property Ltd, a Lagos real estate brand founded in 2016.',
@@ -2126,6 +2149,7 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       contact: 'Contact Island Shoreline Property Ltd for property sales, investment advisory and estate management enquiries.',
       listings: 'Browse available properties in Lagos and Nigeria with Island Shoreline Property Ltd.',
       property: 'View property details, amenities, location and enquiry information from Island Shoreline Property Ltd.',
+      area: 'Explore current property listings in Lagos with Island Shoreline Ltd.',
       blog: 'Read property market news and real estate insights from Island Shoreline Property Ltd.',
       post: 'Read real estate news and property investment insights from Island Shoreline Property Ltd.',
       notFound: 'The requested Island Shoreline Property Ltd page could not be found.'
@@ -2135,9 +2159,17 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       privacy: 'Learn how ISH Properties collects, uses, protects and retains personal information on this website.',
       terms: 'Read the terms that apply to use of the ISH Properties website and its property information.'
     };
-    const description = seo.description || descriptions[pageKey] || settings.tagline || 'Island Shoreline Property Ltd - real estate in Nigeria.';
+    const description = seo.description || areaPage?.intro || descriptions[pageKey] || settings.tagline || 'Island Shoreline Property Ltd - real estate in Nigeria.';
     if (pageKey === 'home') html = renderHomePage(html);
     if (pageKey === 'listings') html = renderListingPage(html, req);
+    if (pageKey === 'area' && areaPage) {
+      html = renderListingPage(html, req, {
+        title: `Buy Property in ${areaPage.name}`,
+        areaName: areaPage.name,
+        areaFilter: areaPage.name,
+        intro: areaPage.intro
+      });
+    }
     if (pageKey === 'property') html = renderPropertyPage(html);
     if (pageKey === 'about') html = renderAboutPage(html);
     if (pageKey === 'blog') html = renderBlogIndex(html, req);
