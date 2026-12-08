@@ -705,7 +705,7 @@ function auditPublishedSite(directory = outputDirectory) {
 function buildEnvironment(dataDirectory, uploadDirectory, port) {
   const env = {};
   // Keep the renderer's inherited environment limited to platform essentials.
-  for (const name of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPROFILE']) {
+  for (const name of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'GTM_ID']) {
     if (process.env[name]) env[name] = process.env[name];
   }
   return {

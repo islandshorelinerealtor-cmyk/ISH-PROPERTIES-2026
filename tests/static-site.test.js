@@ -40,11 +40,13 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const previousSupabaseUrl = process.env.SUPABASE_URL;
   const previousSupabaseAnonKey = process.env.SUPABASE_ANON_KEY;
   const previousGeoapifyPublicKey = process.env.GEOAPIFY_PUBLIC_API_KEY;
+  const previousGtmId = process.env.GTM_ID;
   const originalLog = console.log;
   const buildLogs = [];
   process.env.WEB3FORMS_ACCESS_KEY = secretSentinel;
   process.env.SUPABASE_SERVICE_ROLE_KEY = secretSentinel;
   process.env.GEOAPIFY_PUBLIC_API_KEY = 'public-key-test-fixture';
+  process.env.GTM_ID = 'GTM-TEST123';
   console.log = (...values) => buildLogs.push(values.join(' '));
   try {
     const destination = await buildStaticSite({
@@ -64,6 +66,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
     else process.env.SUPABASE_ANON_KEY = previousSupabaseAnonKey;
     if (previousGeoapifyPublicKey === undefined) delete process.env.GEOAPIFY_PUBLIC_API_KEY;
     else process.env.GEOAPIFY_PUBLIC_API_KEY = previousGeoapifyPublicKey;
+    if (previousGtmId === undefined) delete process.env.GTM_ID;
+    else process.env.GTM_ID = previousGtmId;
   }
   assert.doesNotMatch(buildLogs.join('\n'), new RegExp(secretSentinel));
 
@@ -81,6 +85,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const version = fs.readFileSync(path.join(output, 'version.txt'), 'utf8').trim();
 
   assert.match(home, /Island Shoreline Ltd \| Real Estate in Lagos, Nigeria/);
+  assert.match(home, /"analytics":\{"gtmId":"GTM-TEST123"\}/);
   assert.match(home, />Listings</);
   assert.match(home, /<a href="\/brochures\/">Brochures<\/a>/);
   assert.match(home, />Citizenship</);
