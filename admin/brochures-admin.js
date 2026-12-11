@@ -99,6 +99,11 @@
     return storageUrls.redactUrl(value, config().url);
   }
 
+  function isUploadCodeError(error, message) {
+    return error?.name === 'TypeError' && !error.networkError &&
+      !/content security policy|connect-src|blocked by csp|refused to connect|cors|cross-origin|failed to fetch|network|load failed/i.test(message);
+  }
+
   function uploadRequestUrl(error, context) {
     const request = error?.originalRequest || error?.request;
     const response = error?.originalResponse || error?.response;
@@ -116,8 +121,8 @@
     if (Number.isFinite(status) && status > 0) return 'http';
     if (/content security policy|connect-src|blocked by csp|refused to connect/i.test(message)) return 'csp';
     if (/cors|cross-origin/i.test(message)) return 'cors';
-    if (error?.networkError || error?.name === 'TypeError' ||
-        /failed to fetch|network|load failed/i.test(message)) return 'network-cors-csp';
+    if (error?.networkError || /failed to fetch|network|load failed/i.test(message)) return 'network-cors-csp';
+    if (isUploadCodeError(error, message)) return 'upload-code';
     return 'unknown';
   }
 
@@ -148,6 +153,8 @@
     let code = 'E-SERVICE';
     if (error && (error.name === 'ReferenceError' || /is not defined|failed to load/i.test(message))) {
       code = 'E-SCRIPT';
+    } else if (isUploadCodeError(error, message)) {
+      code = 'E-UPLOAD-CODE';
     } else if (backendCode === 'E-OFFLINE' || (!navigator.onLine &&
         (error && (error.networkError || error.name === 'TypeError') || status === 0))) {
       code = 'E-OFFLINE';
@@ -189,6 +196,7 @@
       'E-SCRIPT': 'The brochure upload scripts could not start. Reload the page and try again.',
       'E-SESSION-REJECTED': 'The server rejected your session. Sign in again and retry.',
       'E-OFFLINE': 'Your connection dropped. Check your internet and try again. Your work is not lost.',
+      'E-UPLOAD-CODE': 'The brochure upload code failed unexpectedly. Reload the page and try again.',
       'E-NOT-AUTHORIZED': 'This account is not authorized to manage brochures.',
       'E-RATE-LIMIT': 'The admin upload limit is 20 files per 15 minutes. Wait and retry.',
       'E-FUNCTION-MISSING': 'The brochure upload function is missing or not deployed.',
@@ -448,7 +456,7 @@
           contentType: 'application/pdf',
           cacheControl: '3600'
         },
-        fingerprint: () => `ish-brochures-${path}-${file.size}-${file.lastModified}`,
+        fingerprint: () => Promise.resolve(`ish-brochures-${path}-${file.size}-${file.lastModified}`),
         onProgress: (bytesUploaded, bytesTotal) => {
           reportUploadProgress(item, bytesUploaded, bytesTotal, onProgress);
         },

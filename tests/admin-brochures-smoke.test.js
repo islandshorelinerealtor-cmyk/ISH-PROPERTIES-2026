@@ -164,7 +164,12 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
   window.tus = {
     Upload: class {
       constructor(file, options) { this.file = file; this.options = options; }
-      findPreviousUploads() { return Promise.resolve([]); }
+      findPreviousUploads() {
+        return this.options.fingerprint(this.file, this.options).then(fingerprint => {
+          assert.equal(typeof fingerprint, 'string');
+          return [];
+        });
+      }
       start() {
         tusObjectNames.push(this.options.metadata.objectName);
         if (holdNextTus) {
@@ -402,6 +407,18 @@ test('dashboard scripts let an admin submit a brochure form with the Supabase cl
       .find(diagnostic => diagnostic.failureKind === 'network-cors-csp');
     assert.equal(networkDiagnostic.looksLikeCorsOrCspBlock, true);
     assert.equal(new URL(networkDiagnostic.url).searchParams.get('token'), '[redacted]');
+
+    tusResponses.push({
+      network: true,
+      message: 'this.options.fingerprint(...).then is not a function'
+    });
+    createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !createForm.querySelector('[type="submit"]').disabled, 'upload-code error handling');
+    assert.match(window.document.querySelector('#notice').textContent, /upload code failed unexpectedly/i);
+    const uploadCodeDiagnostic = loggedErrors.map(diagnosticFrom)
+      .find(diagnostic => diagnostic.failureKind === 'upload-code');
+    assert.ok(uploadCodeDiagnostic);
+    assert.equal(uploadCodeDiagnostic.looksLikeCorsOrCspBlock, false);
 
     tusResponses.push({ status: 409, code: 'Duplicate', message: 'The object already exists.' });
     createForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
