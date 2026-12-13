@@ -806,6 +806,10 @@ async function buildStaticSiteAt(configOverride) {
       const html = /\.html$/i.test(outputFile) ? rewriteHtml(body) : body;
       writeOutputFile(outputFile, html);
     }
+    fs.copyFileSync(
+      path.join(outputDirectory, 'property.html'),
+      path.join(outputDirectory, 'property-template.txt')
+    );
 
     const apiSnapshot = await collectApiSnapshot(baseUrl);
     const posts = Array.isArray(apiSnapshot['/api/public/posts']) ? apiSnapshot['/api/public/posts'] : [];

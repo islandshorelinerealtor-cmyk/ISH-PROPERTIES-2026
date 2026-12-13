@@ -149,8 +149,72 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const listListings = fs.readFileSync(path.join(output, 'routes', 'list-layout.html'), 'utf8');
   const mapListings = fs.readFileSync(path.join(output, 'routes', 'map-view.html'), 'utf8');
   const propertyTemplate = fs.readFileSync(path.join(output, 'property.html'), 'utf8');
+  assert.equal(fs.readFileSync(path.join(output, 'property-template.txt'), 'utf8'), propertyTemplate);
   for (const page of [listListings, mapListings, propertyTemplate]) {
     assert.match(page, /<meta name="robots" content="noindex, nofollow">/);
+  }
+  const previousFetch = globalThis.fetch;
+  const previousCaches = globalThis.caches;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.origin === 'https://fixture-project.supabase.co') {
+      return new Response(JSON.stringify([{
+        slug: 'real-template-property',
+        title: 'Camberwall Integration Home',
+        description: 'A property rendered from the built property template.',
+        status: 'published',
+        images: []
+      }]), { headers: { 'Content-Type': 'application/json' } });
+    }
+    return previousFetch(input, init);
+  };
+  globalThis.caches = {
+    default: {
+      async match() { return null; },
+      async put() {}
+    }
+  };
+  try {
+    const { handleRequest } = await import('../worker/index.mjs');
+    const env = {
+      ASSETS: {
+        async fetch(request) {
+          const assetPath = path.join(output, new URL(request.url).pathname.replace(/^\/+/, ''));
+          if (!fs.existsSync(assetPath)) return new Response('Not found', { status: 404 });
+          const extension = path.extname(assetPath);
+          const contentType = extension === '.json' ? 'application/json'
+            : extension === '.js' ? 'application/javascript'
+              : extension === '.xml' ? 'application/xml'
+                : extension === '.html' ? 'text/html; charset=utf-8'
+                  : 'application/octet-stream';
+          return new Response(fs.readFileSync(assetPath), {
+            headers: { 'Content-Type': contentType }
+          });
+        }
+      }
+    };
+    const propertyResponse = await handleRequest(new Request(
+      'https://islandshoreline.org/property/real-template-property/',
+      { headers: { Accept: 'text/html' } }
+    ), env);
+    const renderedProperty = await propertyResponse.text();
+    assert.equal(propertyResponse.status, 200);
+    assert.match(renderedProperty, /class="project-details/);
+    assert.match(renderedProperty, /Camberwall Integration Home/);
+    assert.match(renderedProperty, /<link rel="canonical" href="https:\/\/islandshoreline\.org\/property\/real-template-property\/">/);
+    assert.doesNotMatch(renderedProperty, /<meta\b[^>]*name=["']robots["']/i);
+    assert.doesNotMatch(renderedProperty, /Property page unavailable\./);
+
+    const standaloneResponse = await handleRequest(new Request(
+      'https://islandshoreline.org/property.html',
+      { headers: { Accept: 'text/html' } }
+    ), env);
+    assert.equal(standaloneResponse.status, 200);
+    assert.match(await standaloneResponse.text(), /<meta name="robots" content="noindex, nofollow">/);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = previousCaches;
   }
   assert.match(pageSitemap, /<loc>https:\/\/islandshoreline\.org\/grid-layout\/<\/loc>/);
   assert.doesNotMatch(pageSitemap, /\/(?:list-layout|map-view)\/|\/property\.html|\/projects\/|\/location\/|\/feature\/|\/property-feature\//);

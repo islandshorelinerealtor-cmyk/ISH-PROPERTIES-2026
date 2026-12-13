@@ -7,7 +7,7 @@ const responseJson = value => new Response(JSON.stringify(value), {
 });
 
 function createEnvironment(listings) {
-  const template = '<!doctype html><html><head><title>Old title</title></head><body><main>Property</main></body></html>';
+  const template = '<!doctype html><html><head><title>Old title</title><meta name="robots" content="noindex, nofollow"></head><body><main>Property</main></body></html>';
   return {
     ASSETS: {
       async fetch(request) {
@@ -15,8 +15,11 @@ function createEnvironment(listings) {
         if (pathname === '/config.js') {
           return new Response('window.ISH_SUPABASE_CONFIG = {"url":"https://demo.supabase.co","anonKey":"public-key"};');
         }
-        if (pathname === '/property.html') {
-          return new Response(template, { headers: { 'Content-Type': 'text/html' } });
+        if (pathname === '/property-template.txt') {
+          if (!request.headers.get('Accept')?.includes('text/html')) {
+            return new Response('Not found', { status: 404 });
+          }
+          return new Response(template, { headers: { 'Content-Type': 'text/plain' } });
         }
         if (pathname === '/brand-assets.json') {
           return responseJson(brandAssets);
@@ -25,7 +28,9 @@ function createEnvironment(listings) {
           return new Response('<!doctype html><html><head><meta name="robots" content="noindex"></head><body>Not found</body></html>');
         }
         if (pathname === '/ish-redirect-map.json') return responseJson([]);
-        if (pathname === '/ish-static-routes.json') return responseJson({ routes: {} });
+        if (pathname === '/ish-static-routes.json') {
+          return responseJson({ routes: { '/property.html': '/property.html' } });
+        }
         return new Response('Not found', { status: 404 });
       }
     },
@@ -75,6 +80,8 @@ test('property Worker HTML includes escaped listing metadata and an absolute ima
   assert.match(html, /property="og:url" content="https:\/\/islandshoreline\.org\/property\/lekki-home\/"/);
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.match(html, /property="og:type" content="website"/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/islandshoreline\.org\/property\/lekki-home\/">/);
+  assert.doesNotMatch(html, /<meta\b[^>]*name=["']robots["']/i);
 });
 
 test('unknown property slugs return a noindex 404 rather than the property template', async () => {

@@ -336,17 +336,33 @@ function propertyMetadata(html, listing, requestUrl, brandAssets) {
   const cleaned = html
     .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, '')
     .replace(/<meta\b(?=[^>]*\bname=["']description["'])[^>]*>/gi, '')
+    .replace(/<meta\b(?=[^>]*\bname=["']robots["'])[^>]*>/gi, '')
     .replace(/<meta\b(?=[^>]*\bproperty=["']og:[^"']+["'])[^>]*>/gi, '')
     .replace(/<meta\b(?=[^>]*\bname=["']twitter:[^"']+["'])[^>]*>/gi, '')
     .replace(/<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/gi, '');
   return cleaned.replace(/<head\b[^>]*>/i, match => `${match}${tags}`);
 }
 
+async function fetchPropertyTemplate(request, env) {
+  const templateUrl = new URL('/property-template.txt', request.url);
+  const template = await env.ASSETS.fetch(new Request(templateUrl, {
+    headers: request.headers,
+    redirect: 'follow'
+  }));
+  if (!template.ok) {
+    console.error('[property-template] Static asset request failed.', {
+      status: template.status,
+      url: template.url || templateUrl.href
+    });
+  }
+  return template;
+}
+
 async function serveProperty(request, env, slug) {
-  const template = await env.ASSETS.fetch(new Request(new URL('/property.html', request.url)));
+  const template = await fetchPropertyTemplate(request, env);
   if (!template.ok) return new Response('Property page unavailable.', { status: 503 });
   const config = await getSupabaseConfig(request, env);
-  const cacheKey = new Request(new URL(`/__property-cache/${encodeURIComponent(slug)}`, request.url));
+  const cacheKey = new Request(new URL(`/__property-cache-v2/${encodeURIComponent(slug)}`, request.url));
   const cached = await caches.default.match(cacheKey);
   if (cached) return cached;
 
@@ -565,6 +581,17 @@ async function rewriteRequestOrigin(response, request, pathname, env) {
 }
 
 async function serveStatic(request, env, pathname) {
+  if (pathname === '/property.html') {
+    const template = await fetchPropertyTemplate(request, env);
+    if (!template.ok) return template;
+    const headers = new Headers(template.headers);
+    headers.set('Content-Type', 'text/html; charset=utf-8');
+    return rewriteRequestOrigin(new Response(template.body, {
+      status: template.status,
+      statusText: template.statusText,
+      headers
+    }), request, pathname, env);
+  }
   if (pathname === '/404.html') {
     const notFound = await env.ASSETS.fetch(new Request(new URL('/404.html', request.url)));
     return new Response(notFound.body, {
