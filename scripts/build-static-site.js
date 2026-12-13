@@ -38,6 +38,14 @@ const supabaseClientVersion = crypto.createHash('sha256')
   .update(fs.readFileSync(path.join(sourceDirectory, 'js', 'supabase-client.js')))
   .digest('hex')
   .slice(0, 12);
+const propertyPageVersion = crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(sourceDirectory, 'js', 'property-page.js')))
+  .digest('hex')
+  .slice(0, 12);
+const listingsCssVersion = crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(sourceDirectory, 'css', 'listings.css')))
+  .digest('hex')
+  .slice(0, 12);
 const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
 const propertyAreas = JSON.parse(fs.readFileSync(path.join(root, 'data', 'property-areas.json'), 'utf8'));
 const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
@@ -212,6 +220,16 @@ function rewriteHtml(html) {
           const scriptUrl = new URL(rewritten, 'https://static-output.invalid');
           scriptUrl.searchParams.set('v', supabaseClientVersion);
           rewritten = `${scriptUrl.pathname}${scriptUrl.search}${scriptUrl.hash}`;
+        } else if (attribute.toLowerCase() === 'src' &&
+            /^\/assets\/js\/property-page\.js(?:[?#]|$)/i.test(rewritten)) {
+          const scriptUrl = new URL(rewritten, 'https://static-output.invalid');
+          scriptUrl.searchParams.set('v', propertyPageVersion);
+          rewritten = `${scriptUrl.pathname}${scriptUrl.search}${scriptUrl.hash}`;
+        } else if (attribute.toLowerCase() === 'href' &&
+            /^\/assets\/css\/listings\.css(?:[?#]|$)/i.test(rewritten)) {
+          const stylesheetUrl = new URL(rewritten, 'https://static-output.invalid');
+          stylesheetUrl.searchParams.set('v', listingsCssVersion);
+          rewritten = `${stylesheetUrl.pathname}${stylesheetUrl.search}${stylesheetUrl.hash}`;
         }
         return `${attribute}=${quote}${rewritten}${quote}`;
       })

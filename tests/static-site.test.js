@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -150,6 +151,16 @@ test('Cloudflare export renders the current pages and static deployment data', a
   const mapListings = fs.readFileSync(path.join(output, 'routes', 'map-view.html'), 'utf8');
   const propertyTemplate = fs.readFileSync(path.join(output, 'property.html'), 'utf8');
   assert.equal(fs.readFileSync(path.join(output, 'property-template.txt'), 'utf8'), propertyTemplate);
+  const propertyPageVersion = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(root, 'public', 'js', 'property-page.js')))
+    .digest('hex')
+    .slice(0, 12);
+  const listingsCssVersion = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(root, 'public', 'css', 'listings.css')))
+    .digest('hex')
+    .slice(0, 12);
+  assert.ok(propertyTemplate.includes(`/assets/js/property-page.js?v=${propertyPageVersion}`));
+  assert.ok(propertyTemplate.includes(`/assets/css/listings.css?v=${listingsCssVersion}`));
   for (const page of [listListings, mapListings, propertyTemplate]) {
     assert.match(page, /<meta name="robots" content="noindex, nofollow">/);
   }

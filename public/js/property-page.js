@@ -8,6 +8,152 @@
   const formatPrice = price => price == null || number(price) <= 0
     ? 'Call for price'
     : new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(number(price));
+  const galleryPhotoLimit = 5;
+
+  function markImageUnavailable(image) {
+    image.closest('.ish-property-photo, .ish-property-lightbox__stage')?.classList.add('is-image-failed');
+  }
+
+  function createGalleryLightbox(images, title) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'ish-property-lightbox';
+    dialog.setAttribute('aria-label', `${title} photos`);
+
+    const toolbar = document.createElement('div');
+    toolbar.className = 'ish-property-lightbox__toolbar';
+    const counter = document.createElement('p');
+    counter.className = 'ish-property-lightbox__counter';
+    counter.setAttribute('aria-live', 'polite');
+    const closeButton = document.createElement('button');
+    closeButton.className = 'ish-property-lightbox__close';
+    closeButton.type = 'button';
+    closeButton.textContent = 'Close';
+    closeButton.setAttribute('aria-label', 'Close photo viewer');
+    toolbar.append(counter, closeButton);
+
+    const stage = document.createElement('div');
+    stage.className = 'ish-property-lightbox__stage';
+    const previousButton = document.createElement('button');
+    previousButton.className = 'ish-property-lightbox__nav';
+    previousButton.type = 'button';
+    previousButton.textContent = 'Previous';
+    previousButton.setAttribute('aria-label', 'Previous photo');
+    const image = document.createElement('img');
+    image.className = 'ish-property-lightbox__image';
+    image.loading = 'eager';
+    image.setAttribute('data-gallery-image', '');
+    image.addEventListener('error', () => markImageUnavailable(image));
+    const nextButton = document.createElement('button');
+    nextButton.className = 'ish-property-lightbox__nav';
+    nextButton.type = 'button';
+    nextButton.textContent = 'Next';
+    nextButton.setAttribute('aria-label', 'Next photo');
+    stage.append(previousButton, image, nextButton);
+    dialog.append(toolbar, stage);
+    document.body.append(dialog);
+
+    let currentIndex = 0;
+    let activeTrigger = null;
+    let touchStartX = null;
+    const showPhoto = index => {
+      currentIndex = (index + images.length) % images.length;
+      stage.classList.remove('is-image-failed');
+      image.alt = `${title} photo ${currentIndex + 1}`;
+      image.src = images[currentIndex];
+      counter.textContent = `Photo ${currentIndex + 1} of ${images.length}`;
+    };
+    const openAt = (index, trigger) => {
+      activeTrigger = trigger;
+      showPhoto(index);
+      dialog.showModal();
+      closeButton.focus();
+    };
+
+    closeButton.addEventListener('click', () => dialog.close());
+    previousButton.addEventListener('click', () => showPhoto(currentIndex - 1));
+    nextButton.addEventListener('click', () => showPhoto(currentIndex + 1));
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.addEventListener('close', () => activeTrigger?.focus());
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        showPhoto(currentIndex - 1);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        showPhoto(currentIndex + 1);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        dialog.close();
+      }
+    });
+    dialog.addEventListener('touchstart', event => {
+      touchStartX = event.changedTouches?.[0]?.clientX ?? null;
+    }, { passive: true });
+    dialog.addEventListener('touchend', event => {
+      const endX = event.changedTouches?.[0]?.clientX;
+      if (touchStartX == null || endX == null || Math.abs(endX - touchStartX) < 40) return;
+      showPhoto(currentIndex + (endX < touchStartX ? 1 : -1));
+      touchStartX = null;
+    }, { passive: true });
+
+    return { dialog, openAt };
+  }
+
+  function renderPropertyGallery(item) {
+    const gallery = document.getElementById('ish-property-gallery');
+    const images = Array.isArray(item.images)
+      ? item.images.filter(image => typeof image === 'string' && image.trim())
+      : [];
+    const visibleImages = images.slice(0, galleryPhotoLimit);
+    const title = item.title || 'Property';
+    gallery.replaceChildren();
+    gallery.dataset.photoCount = String(images.length);
+    gallery.dataset.count = String(visibleImages.length);
+    gallery.classList.remove('has-view-all');
+
+    document.querySelector('[data-property-view-all]')?.remove();
+    document.querySelector('.ish-property-lightbox')?.remove();
+
+    if (!visibleImages.length) {
+      gallery.hidden = true;
+      return;
+    }
+
+    gallery.hidden = false;
+    const photoButtons = visibleImages.map((source, index) => {
+      const button = document.createElement('button');
+      button.className = 'ish-property-photo';
+      button.type = 'button';
+      button.setAttribute('aria-label', `View photo ${index + 1} of ${images.length}`);
+      const image = document.createElement('img');
+      image.src = source;
+      image.alt = `${title} photo ${index + 1}`;
+      image.loading = 'lazy';
+      image.addEventListener('error', () => markImageUnavailable(image));
+      button.append(image);
+      gallery.append(button);
+      return button;
+    });
+
+    const lightbox = createGalleryLightbox(images, title);
+    photoButtons.forEach((button, index) => {
+      button.addEventListener('click', () => lightbox.openAt(index, button));
+    });
+
+    if (images.length > galleryPhotoLimit) {
+      gallery.classList.add('has-view-all');
+      const viewAllButton = document.createElement('button');
+      viewAllButton.className = 'ish-property-gallery-view-all';
+      viewAllButton.type = 'button';
+      viewAllButton.setAttribute('data-property-view-all', '');
+      viewAllButton.textContent = `View all ${images.length} photos`;
+      viewAllButton.setAttribute('aria-haspopup', 'dialog');
+      viewAllButton.addEventListener('click', () => lightbox.openAt(galleryPhotoLimit, viewAllButton));
+      gallery.insertAdjacentElement('afterend', viewAllButton);
+    }
+  }
 
   async function start() {
     const loading = document.getElementById('ish-property-loading');
@@ -76,8 +222,7 @@
       for (const [id, values] of [['ish-property-amenities', item.amenities], ['ish-property-features', item.features]]) {
         document.getElementById(id).innerHTML = (values || []).map(value => `<li>${escapeHtml(value)}</li>`).join('');
       }
-      document.getElementById('ish-property-gallery').innerHTML = (item.images || []).slice(0, 5)
-        .map((image, index) => `<img src="${escapeHtml(image)}" alt="${escapeHtml(item.title || 'Property')} photo ${index + 1}" loading="lazy">`).join('');
+      renderPropertyGallery(item);
       content.hidden = false;
 
       const mapContainer = document.getElementById('ish-property-map');
