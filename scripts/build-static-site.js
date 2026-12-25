@@ -48,6 +48,7 @@ const listingsCssVersion = crypto.createHash('sha256')
   .slice(0, 12);
 const navigationConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
 const propertyAreas = JSON.parse(fs.readFileSync(path.join(root, 'data', 'property-areas.json'), 'utf8'));
+const projectPages = JSON.parse(fs.readFileSync(path.join(root, 'data', 'project-pages.json'), 'utf8'));
 const siteConfig = JSON.parse(fs.readFileSync(path.join(root, 'data', 'site-config.json'), 'utf8'));
 const brandAssets = JSON.parse(fs.readFileSync(path.join(root, 'data', 'brand-assets.json'), 'utf8'));
 const staticApiPath = '/ish-static-api.json';
@@ -81,6 +82,7 @@ const coreRoutes = [
   ['/brochures/', 'brochures.html'],
   ['/contact/', 'page-contact.html'],
   ...propertyAreas.map(area => [`/areas/${area.slug}/`, `routes/areas/${area.slug}.html`]),
+  ...projectPages.map(project => [`/projects/${project.slug}/`, `routes/projects/${project.slug}.html`]),
   ['/grid-layout/', 'routes/grid-layout.html'],
   ['/list-layout/', 'routes/list-layout.html'],
   ['/map-view/', 'routes/map-view.html'],
@@ -878,7 +880,11 @@ async function buildStaticSiteAt(configOverride) {
       '/privacy-policy.html': '/routes/privacy-policy.html',
       '/terms-of-use.html': '/routes/terms-of-use.html',
       '/page-privacy-policy.html': '/routes/privacy-policy.html',
-      '/page-terms-of-use.html': '/routes/terms-of-use.html'
+      '/page-terms-of-use.html': '/routes/terms-of-use.html',
+      ...Object.fromEntries(projectPages.map(project => [
+        `/projects/${project.slug}`,
+        `/routes/projects/${project.slug}.html`
+      ]))
     })) {
       routeManifest.routes[route] = target;
     }
@@ -897,7 +903,16 @@ async function buildStaticSiteAt(configOverride) {
     writeOutputFile('data/nav.json', JSON.stringify(navigationConfig));
     writeOutputFile('health.txt', 'ok\n');
     writeOutputFile('version.txt', `${getBuildVersion()}\n`);
-    writeOutputFile('robots.txt', `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /admin-api/\nDisallow: /api/admin/\nDisallow: /api/auth/\nSitemap: ${siteConfig.siteUrl.replace(/\/$/, '')}/sitemap.xml\n`);
+    writeOutputFile('robots.txt', [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /admin/',
+      'Disallow: /admin-api/',
+      'Disallow: /api/admin/',
+      'Disallow: /api/auth/',
+      `Sitemap: ${siteConfig.siteUrl.replace(/\/$/, '')}/sitemap.xml`,
+      ''
+    ].join('\n'));
   } finally {
     if (child) {
       child.kill();

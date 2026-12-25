@@ -106,6 +106,28 @@ test('SEO metadata is generated server-side for public pages', () => {
   assert.match(server, /res\.status\(404\)\.type\('html'\)/);
 });
 
+test('named project pages have evidence-qualified content and redirect legacy property URLs', () => {
+  const projects = JSON.parse(fs.readFileSync(path.join(root, 'data', 'project-pages.json'), 'utf8'));
+  const redirectMap = fs.readFileSync(path.join(root, 'data', 'redirect-map.csv'), 'utf8');
+  assert.equal(projects.length, 4);
+  assert.match(server, /function renderProjectPage/);
+  assert.match(server, /function projectBuyerFaqs/);
+  assert.match(server, /function areaBuyerFaqs/);
+  assert.match(server, /mainEntityOfPage/);
+  assert.match(server, /'@type': 'Article'/);
+  for (const project of projects) {
+    assert.match(server, new RegExp(`projects/\\$\\{encodeURIComponent\\(project\\.slug\\)\\}`));
+    for (const legacyPath of project.legacyPaths) {
+      assert.ok(redirectMap.includes(`"${legacyPath}","/projects/${project.slug}/","301"`));
+    }
+  }
+  assert.match(redirectMap, /"\/property\/1696\/","\/grid-layout\/","301"/);
+  assert.match(redirectMap, /"\/property\/1498\/","\/grid-layout\/","301"/);
+  assert.match(redirectMap, /Legacy WordPress post IDs have no verified replacement page/);
+  assert.ok(server.includes('/wp-content\\/uploads\\/.+\\.pdf$/i.test(requestedPath)'));
+  assert.ok(server.includes("res.redirect(301, '/brochures/')"));
+});
+
 test('public navigation includes all published citizenship and residency programs', () => {
   const nav = JSON.parse(fs.readFileSync(path.join(root, 'data', 'nav.json'), 'utf8'));
   const flatten = items => items.flatMap(item => [item, ...flatten(item.children || [])]);
@@ -217,22 +239,15 @@ test('homepage services section uses three tall call-service cards', () => {
   assert.match(settingsScript, /!\/learn more\/i\.test\(anchor\.textContent\)/);
 });
 
-test('success story has four final stats and one-shot count-up behavior', () => {
-  assert.match(server, /Property Sold/);
-  assert.match(server, /Satisfied Clients/);
-  assert.match(server, /Solved Tickets/);
-  assert.match(server, /Years of Experience/);
-  assert.match(server, /data-target="100" data-suffix="\+"/);
-  assert.match(server, /data-target="210" data-suffix="\+"/);
-  assert.match(server, /data-target="135" data-suffix="K"/);
-  assert.match(server, /data-target="9" data-suffix="\+"/);
-  assert.doesNotMatch(server, /Experince/);
-  const counter = fs.readFileSync(path.join(root, 'public', 'js', 'success-story.js'), 'utf8');
-  assert.match(counter, /IntersectionObserver/);
-  assert.match(counter, /threshold: 0\.4/);
-  assert.match(counter, /hasRun/);
-  assert.match(counter, /prefers-reduced-motion/);
-  assert.match(counter, /requestAnimationFrame/);
+test('company overview uses verified identity rather than unsubstantiated performance claims', () => {
+  assert.match(server, /function renderCompanyOverview/);
+  assert.match(server, /business\.services/);
+  assert.match(server, /business\.address/);
+  assert.match(server, /business\.areaServed/);
+  assert.match(server, /business\.foundingYear/);
+  assert.doesNotMatch(server, /function renderSharedSuccessStory/);
+  assert.doesNotMatch(server, /data-target="(?:100|210|135|9)"/);
+  assert.match(server, /Island Shoreline Ltd was founded in 2016/);
 });
 
 test('home Google Reviews embed follows client logos and loads Elfsight once', () => {
@@ -261,7 +276,7 @@ test('legacy URL coverage matches the live sitemap inventory and keeps listing d
   const csv = fs.readFileSync(path.join(root, 'data', 'redirect-map.csv'), 'utf8').trim().split(/\r?\n/);
   assert.equal(csv.length - 1, 117);
   assert.match(csv[0], /source_url.*destination_url.*status.*notes/);
-  assert.match(csv.join('\n'), /\/property\/camberwall-advantage-5-annex-at-lekki-phase-1\/.*same/);
+  assert.match(csv.join('\n'), /\/property\/camberwall-advantage-5-annex-at-lekki-phase-1\/","\/grid-layout\/","301"/);
   assert.match(csv.join('\n'), /\/sample-page\/.*410/);
   assert.match(server, /legacyRedirects\.get\(requestedPath\)/);
   assert.match(server, /Disallow: \/admin\//);

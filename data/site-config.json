@@ -18,6 +18,25 @@
     "phoneLink": "+2349091717821",
     "whatsappBase": "https://wa.me/2349091717821",
     "address": "97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos, Nigeria",
+    "structuredAddress": {
+      "streetAddress": "97 Adeola Odeku St, Eti-Osa",
+      "addressLocality": "Lagos",
+      "addressRegion": "Lagos",
+      "postalCode": "106104",
+      "addressCountry": "NG"
+    },
+    "services": [
+      "Property sales",
+      "Investment advisory",
+      "Property development",
+      "Estate management"
+    ],
+    "areaServed": [
+      "Lagos",
+      "Nigeria",
+      "Dubai"
+    ],
+    "foundingYear": 2016,
     "coordinates": {
       "latitude": 6.4305271,
       "longitude": 3.4164295,

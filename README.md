@@ -43,7 +43,9 @@ The current Worker config enables the `workers.dev` hostname and does not bind t
 
 ## Public routes and admin
 
-Canonical public routes remain `/`, `/about/`, `/contact/`, `/blog/`, `/grid-layout/`, `/list-layout/`, `/map-view/`, the citizenship/residency pages, and `/property/<slug>/`. Draft listings are private; the public pages read only published rows and show an empty or friendly unavailable state when appropriate.
+Canonical public routes include `/`, `/about/`, `/contact/`, `/blog/`, `/grid-layout/`, `/list-layout/`, `/map-view/`, the citizenship/residency pages, `/areas/<slug>/`, `/projects/<slug>/`, and `/property/<slug>/`. Project overviews and their legacy URL aliases are maintained in `data/project-pages.json`; the permanent WordPress and URL migration map is `data/redirect-map.csv`. Draft listings are private; public property pages use published listing rows.
+
+The public site is not a Next.js application and WordPress is no longer its CMS. The Node/Express app renders metadata and page content into HTML; the Cloudflare Worker serves a generated static export and server-renders property details from published Supabase listings. The static build and Worker generate the sitemap index, page/property sitemaps, and `robots.txt`. SEO markup uses the site's custom rendering helpers rather than framework metadata APIs.
 
 The Node server's admin login is `/admin/`; it uses Google OAuth 2.0 Authorization Code with PKCE and the `ADMIN_EMAILS` server allowlist. The dashboard supports listing CRUD, publishing, image management, search/filter/pagination, bulk actions, and JSON/CSV export. Configure the Node OAuth client and redirect URI as documented in [docs/SUPABASE-SETUP.md](docs/SUPABASE-SETUP.md).
 

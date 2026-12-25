@@ -108,6 +108,12 @@ test('Cloudflare export renders the current pages and static deployment data', a
     'About Us | Island Shoreline Ltd',
     'Learn about Island Shoreline, our Lagos property team, experience and services in sales, investment advisory and estate management.'
   );
+  for (const page of [home, about]) {
+    for (const match of page.matchAll(/<details><summary>[\s\S]*?<\/summary><p>([\s\S]*?)<\/p><\/details>/g)) {
+      const wordCount = match[1].replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+      assert.ok(wordCount >= 40 && wordCount <= 60, `Company FAQ answer is ${wordCount} words`);
+    }
+  }
   const brochures = fs.readFileSync(path.join(output, 'brochures.html'), 'utf8');
   assertPageMetadata(
     brochures,
@@ -126,7 +132,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.doesNotMatch(home, /Download Brochure/i);
   assert.match(home, /Company Profile/);
   assert.match(about, /Our Services/);
-  assert.match(about, /Our Success Story/);
+  assert.match(about, /Island Shoreline Ltd/);
+  assert.match(about, /Buyer and Company Questions/);
   assert.equal(fs.existsSync(path.join(output, 'page-about.html')), true);
   assert.equal(fs.existsSync(path.join(output, 'page-contact.html')), true);
   assert.match(contact, /info@ishproperties\.com\.ng/);
@@ -141,6 +148,25 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.equal(routes.routes['/brochures/'], '/brochures.html');
   assert.equal(routes.routes['/contact/'], '/page-contact.html');
   assert.equal(routes.routes['/projects/'], '/routes/grid-layout.html');
+  const projectPages = JSON.parse(fs.readFileSync(path.join(root, 'data', 'project-pages.json'), 'utf8'));
+  for (const project of projectPages) {
+    const route = `/projects/${project.slug}/`;
+    const page = fs.readFileSync(path.join(output, 'routes', 'projects', `${project.slug}.html`), 'utf8');
+    assert.equal(routes.routes[route], `/routes/projects/${project.slug}.html`);
+    assertPageMetadata(page, `${project.seoTitle} | Island Shoreline Ltd`, project.seoDescription);
+    assert.match(page, new RegExp(`<link rel="canonical" href="https://islandshoreline\\.org${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">`));
+    assert.match(page, new RegExp(`<h1 class="h1 title">${project.name}</h1>`));
+    assert.match(page, /"@type":"WebPage"/);
+    assert.match(page, /"@type":"BreadcrumbList"/);
+    assert.match(page, /"@type":"FAQPage"/);
+    assert.match(page, new RegExp(`href="/areas/${project.areaSlug}/"`));
+    assert.match(page, /current price, availability, applicable fees/);
+    for (const match of page.matchAll(/<details><summary>[\s\S]*?<\/summary><p>([\s\S]*?)<\/p><\/details>/g)) {
+      const wordCount = match[1].replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+      assert.ok(wordCount >= 40 && wordCount <= 60, `${project.name} FAQ answer is ${wordCount} words`);
+    }
+    assert.ok(pageSitemap.includes(`<loc>https://islandshoreline.org${route}</loc>`));
+  }
   const gridListings = fs.readFileSync(path.join(output, 'routes', 'grid-layout.html'), 'utf8');
   assertPageMetadata(
     gridListings,
@@ -173,6 +199,7 @@ test('Cloudflare export renders the current pages and static deployment data', a
         slug: 'real-template-property',
         title: 'Camberwall Integration Home',
         description: 'A property rendered from the built property template.',
+        area: 'Victoria Island',
         status: 'published',
         images: []
       }]), { headers: { 'Content-Type': 'application/json' } });
@@ -212,6 +239,14 @@ test('Cloudflare export renders the current pages and static deployment data', a
     assert.equal(propertyResponse.status, 200);
     assert.match(renderedProperty, /class="project-details/);
     assert.match(renderedProperty, /Camberwall Integration Home/);
+    assert.match(renderedProperty, /data-property-rendered="true"/);
+    assert.match(renderedProperty, /<h2 id="ish-property-title">Camberwall Integration Home<\/h2>/);
+    assert.match(renderedProperty, /<h2>Description<\/h2><div id="ish-property-description"><p>A property rendered from the built property template\.<\/p>/);
+    assert.match(renderedProperty, /href="\/areas\/victoria-island\/">Victoria Island property guide/);
+    assert.match(renderedProperty, /"@type":"RealEstateAgent"/);
+    assert.match(renderedProperty, /"@type":"RealEstateListing"/);
+    assert.match(renderedProperty, /"@type":"BreadcrumbList"/);
+    assert.match(renderedProperty, /"@type":"FAQPage"/);
     assert.match(renderedProperty, /<link rel="canonical" href="https:\/\/islandshoreline\.org\/property\/real-template-property\/">/);
     assert.doesNotMatch(renderedProperty, /<meta\b[^>]*name=["']robots["']/i);
     assert.doesNotMatch(renderedProperty, /Property page unavailable\./);
@@ -228,8 +263,8 @@ test('Cloudflare export renders the current pages and static deployment data', a
     else globalThis.caches = previousCaches;
   }
   assert.match(pageSitemap, /<loc>https:\/\/islandshoreline\.org\/grid-layout\/<\/loc>/);
-  assert.doesNotMatch(pageSitemap, /\/(?:list-layout|map-view)\/|\/property\.html|\/projects\/|\/location\/|\/feature\/|\/property-feature\//);
-  const foundingFooter = 'Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria.';
+  assert.doesNotMatch(pageSitemap, /\/(?:list-layout|map-view)\/|\/property\.html|\/location\/|\/feature\/|\/property-feature\//);
+  const foundingFooter = 'Island Shoreline Ltd was founded in 2016.';
   assert.ok(about.includes(foundingFooter));
   assert.ok(!home.includes(foundingFooter));
   assert.ok(!contact.includes(foundingFooter));
@@ -278,6 +313,18 @@ test('Cloudflare export renders the current pages and static deployment data', a
   assert.ok(redirectRules.some(rule =>
     rule.source === '/wp-sitemap.xml' && rule.destination === '/sitemap.xml' && rule.status === 301
   ));
+  for (const project of projectPages) {
+    for (const legacyPath of project.legacyPaths) {
+      const redirect = redirectRules.find(rule => rule.source === legacyPath);
+      assert.equal(redirect?.destination, `/projects/${project.slug}/`);
+      assert.equal(redirect?.status, 301);
+    }
+  }
+  for (const numericSlug of ['1696', '1498']) {
+    const redirect = redirectRules.find(rule => rule.source === `/property/${numericSlug}/`);
+    assert.equal(redirect?.destination, '/grid-layout/');
+    assert.equal(redirect?.status, 301);
+  }
   assert.match(fs.readFileSync(path.join(output, '_redirects'), 'utf8'), /\/category\/\* \/blog\/ 301/);
   const { __test__: workerTest } = await import('../worker/index.mjs');
   for (const rule of redirectRules.filter(item => item.status === 301)) {

@@ -3,6 +3,10 @@ const path = require('node:path');
 
 const BASE_URL = 'https://islandshoreline.org';
 const OUTPUT = path.join(__dirname, '..', 'data', 'redirect-map.csv');
+const projectRedirects = new Map(
+  JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'project-pages.json'), 'utf8'))
+    .flatMap(project => project.legacyPaths.map(legacyPath => [legacyPath, `/projects/${project.slug}/`]))
+);
 
 async function getText(url) {
   const response = await fetch(url);
@@ -31,6 +35,10 @@ async function sitemapUrls() {
 
 function resolve(url) {
   const pathname = new URL(url).pathname;
+  const projectDestination = projectRedirects.get(pathname);
+  if (projectDestination) {
+    return { destination: projectDestination, status: '301', notes: 'Moved to a verified project overview; current listing status is not asserted.' };
+  }
   const fixed = new Map([
     ['/visa-d/', '/residency/france-visa-d/'],
     ['/talent-pssport-business-creation/', '/residency/france-talent-passport-business-creation/'],
@@ -75,7 +83,7 @@ function resolve(url) {
       : { destination: '', status: '410', notes: 'Legacy account/sample page intentionally removed; no public replacement.' };
   }
   if (/^\/property\/[^/]+\/$/.test(pathname)) {
-    return { destination: pathname, status: 'same', notes: 'Dynamic property route; resolves only when that slug is published in the empty listings database.' };
+    return { destination: '/grid-layout/', status: '301', notes: 'Legacy listing is absent from the published inventory; redirect to current property search.' };
   }
   if (/^\/location\/[^/]+\/$/.test(pathname)) {
     const term = pathname.split('/').filter(Boolean).pop();

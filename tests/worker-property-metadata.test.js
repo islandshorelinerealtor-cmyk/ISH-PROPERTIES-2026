@@ -63,6 +63,7 @@ test('property Worker HTML includes escaped listing metadata and an absolute ima
     slug: 'lekki-home',
     title: 'Lekki <Luxury> & Homes',
     description: 'A modern home in Lekki.',
+    area: 'Lekki',
     images: ['https://images.example.test/lekki-home.jpg'],
     status: 'published'
   };
@@ -81,6 +82,15 @@ test('property Worker HTML includes escaped listing metadata and an absolute ima
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.match(html, /property="og:type" content="website"/);
   assert.match(html, /<link rel="canonical" href="https:\/\/islandshoreline\.org\/property\/lekki-home\/">/);
+  assert.match(html, /"@type":"RealEstateAgent"/);
+  assert.match(html, /"@type":"BreadcrumbList"/);
+  assert.match(html, /"@type":"FAQPage"/);
+  const graph = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const faq = graph['@graph'].find(item => item['@type'] === 'FAQPage');
+  for (const question of faq.mainEntity) {
+    const words = question.acceptedAnswer.text.split(/\s+/).filter(Boolean);
+    assert.ok(words.length >= 40 && words.length <= 60, `Worker FAQ answer is ${words.length} words`);
+  }
   assert.doesNotMatch(html, /<meta\b[^>]*name=["']robots["']/i);
 });
 

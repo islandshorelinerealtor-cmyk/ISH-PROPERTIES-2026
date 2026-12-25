@@ -291,23 +291,85 @@ function propertyMetadata(html, listing, requestUrl, brandAssets) {
   const canonical = new URL(requestUrl.pathname, siteUrl).href;
   const structured = JSON.stringify({
     '@context': 'https://schema.org',
-    '@type': 'RealEstateListing',
-    name: rawTitle,
-    url: canonical,
-    description: metaDescription,
-    image: image ? [image] : undefined,
-    ...(listing.location_privacy === 'exact' && Number.isFinite(Number(listing.lat)) &&
-      Number.isFinite(Number(listing.lng)) ? {
-      geo: { '@type': 'GeoCoordinates', latitude: Number(listing.lat), longitude: Number(listing.lng) }
-    } : {}),
-    ...(listing.price != null ? {
-      offers: {
-        '@type': 'Offer',
-        price: Number(listing.price),
-        priceCurrency: 'NGN',
-        availability: 'https://schema.org/InStock'
+    '@graph': [
+      {
+        '@type': 'RealEstateAgent',
+        '@id': `${siteUrl}/#organization`,
+        name: BRAND_NAME,
+        legalName: 'Island Shoreline Property Ltd',
+        url: siteUrl,
+        telephone: '+2349091717821',
+        email: 'info@ishproperties.com.ng',
+        address: {
+          '@type': 'PostalAddress',
+          streetAddress: '97 Adeola Odeku St, Eti-Osa',
+          addressLocality: 'Lagos',
+          addressRegion: 'Lagos',
+          postalCode: '106104',
+          addressCountry: 'NG'
+        },
+        areaServed: ['Lagos', 'Nigeria', 'Dubai'],
+        knowsAbout: ['Property sales', 'Investment advisory', 'Property development', 'Estate management']
+      },
+      {
+        '@type': 'WebPage',
+        '@id': `${canonical}#webpage`,
+        url: canonical,
+        name: pageTitle,
+        description: metaDescription,
+        about: { '@id': `${siteUrl}/#organization` },
+        inLanguage: 'en-NG'
+      },
+      {
+        '@type': 'RealEstateListing',
+        name: rawTitle,
+        url: canonical,
+        description: metaDescription,
+        image: image ? [image] : undefined,
+        ...(listing.location_privacy === 'exact' && Number.isFinite(Number(listing.lat)) &&
+          Number.isFinite(Number(listing.lng)) ? {
+          geo: { '@type': 'GeoCoordinates', latitude: Number(listing.lat), longitude: Number(listing.lng) }
+        } : {}),
+        ...(listing.price != null ? {
+          offers: {
+            '@type': 'Offer',
+            price: Number(listing.price),
+            priceCurrency: 'NGN',
+            availability: 'https://schema.org/InStock'
+          }
+        } : {})
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+          { '@type': 'ListItem', position: 2, name: 'Properties', item: `${siteUrl}/grid-layout/` },
+          { '@type': 'ListItem', position: 3, name: rawTitle, item: canonical }
+        ]
+      },
+      {
+        '@type': 'FAQPage',
+        '@id': `${canonical}#faq`,
+        mainEntity: [
+          {
+            '@type': 'Question',
+            name: 'What should I confirm before buying this property?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: 'Check the details shown here, including the location, features, and any stated price. Ask Island Shoreline to confirm current availability, seller terms, title documents, fees, and property condition in writing. Independently review legal and valuation information before paying or making a purchase commitment; listing information can change.'
+            }
+          },
+          {
+            '@type': 'Question',
+            name: 'How can I enquire about this property?',
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: `Use the enquiry form on this page or call 0909 171 7821 to ask about ${rawTitle}. State the listing name and request current price, availability, and documents. The website does not guarantee that an offer remains available, so confirm the seller's written terms before you proceed.`
+            }
+          }
+        ]
       }
-    } : {})
+    ]
   }).replace(/</g, '\\u003c');
   const imageAlt = `${rawTitle} property listing`;
   const tags = [
@@ -341,6 +403,66 @@ function propertyMetadata(html, listing, requestUrl, brandAssets) {
     .replace(/<meta\b(?=[^>]*\bname=["']twitter:[^"']+["'])[^>]*>/gi, '')
     .replace(/<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/gi, '');
   return cleaned.replace(/<head\b[^>]*>/i, match => `${match}${tags}`);
+}
+
+function renderPropertyContent(html, listing) {
+  const title = escapeHtml(listing.title || 'Property details');
+  const plainDescription = String(listing.description || listing.excerpt || '')
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const paragraphs = plainDescription
+    ? plainDescription.split(/\n{2,}/).map(text => `<p>${escapeHtml(text)}</p>`).join('')
+    : '<p>Contact Island Shoreline to request the current description and supporting property details.</p>';
+  const locationPrivacy = listing.location_privacy || 'exact';
+  const location = locationPrivacy === 'exact'
+    ? [listing.address, listing.area, listing.city, listing.state].filter(Boolean).join(', ')
+    : locationPrivacy === 'approximate'
+      ? [listing.area, listing.city, listing.state].filter(Boolean).join(', ')
+      : '';
+  const areaSize = listing.area_sqft || (listing.area && Number.isFinite(Number(listing.area)) ? listing.area : '');
+  const facts = [
+    listing.beds ? `${escapeHtml(listing.beds)} bedrooms` : '',
+    listing.baths ? `${escapeHtml(listing.baths)} bathrooms` : '',
+    areaSize ? `${escapeHtml(areaSize)} sq ft` : ''
+  ].filter(Boolean);
+  const price = listing.price != null && Number.isFinite(Number(listing.price))
+    ? new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(Number(listing.price))
+    : 'Contact for current price';
+  const images = Array.isArray(listing.images) ? listing.images : [];
+  const gallery = images.map(image => {
+    let url;
+    try {
+      url = new URL(String(image));
+      if (url.protocol !== 'https:') return '';
+    } catch {
+      return '';
+    }
+    return `<figure class="ish-property-photo"><img src="${escapeHtml(url.href)}" alt="${title}" loading="lazy" decoding="async"></figure>`;
+  }).filter(Boolean).join('');
+  const faqAnswers = [
+    'Check the details shown here, including the location, features, and any stated price. Ask Island Shoreline to confirm current availability, seller terms, title documents, fees, and property condition in writing. Independently review legal and valuation information before paying or making a purchase commitment; listing information can change.',
+    `Use the enquiry form on this page or call 0909 171 7821 to ask about ${String(listing.title || 'this property')}. State the listing name and request current price, availability, and documents. The website does not guarantee that an offer remains available, so confirm the seller's written terms before you proceed.`
+  ];
+  const faq = `<section class="ish-home-faq pt-50 pb-50"><h2>Buyer questions</h2><details><summary>What should I confirm before buying this property?</summary><p>${faqAnswers[0]}</p></details><details><summary>How can I enquire about this property?</summary><p>${faqAnswers[1]}</p></details></section>`;
+  const relatedArea = String(listing.area || listing.city || listing.state || '').toLowerCase();
+  const areaLinks = ['Victoria Island', 'Banana Island', 'Ikoyi', 'Lekki']
+    .filter(area => relatedArea.includes(area.toLowerCase()))
+    .map(area => `<li><a href="/areas/${area.toLowerCase().replace(/\s+/g, '-')}/">${area} property guide</a></li>`)
+    .join('');
+  const related = `<nav class="ish-related-project-links" aria-label="Related property guides"><h2>Explore more</h2><ul><li><a href="/grid-layout/">Browse all current property listings</a></li>${areaLinks}<li><a href="/contact/">Contact Island Shoreline</a></li></ul></nav>`;
+  const populated = html
+    .replace('id="ish-property-loading" class="ish-listing-skeleton" role="status">Loading property details...</div>',
+      'id="ish-property-loading" class="ish-listing-skeleton" role="status" hidden></div>')
+    .replace('id="ish-property-content" hidden', 'id="ish-property-content" data-property-rendered="true"')
+    .replace('<h1 class="h1 title">Property details</h1>', `<h1 class="h1 title">${title}</h1>`)
+    .replace('<li>Property details</li></ul>', `<li>${title}</li></ul>`)
+    .replace('<div id="ish-property-gallery" class="ish-property-gallery"></div>', `<div id="ish-property-gallery" class="ish-property-gallery">${gallery}</div>`)
+    .replace('<h2 id="ish-property-title"></h2>', `<h2 id="ish-property-title">${title}</h2>`)
+    .replace('<p id="ish-property-price" class="ish-listing-price"></p>', `<p id="ish-property-price" class="ish-listing-price">${escapeHtml(price)}</p>`)
+    .replace('<ul id="ish-property-facts" class="ish-property-facts"></ul>', `<ul id="ish-property-facts" class="ish-property-facts">${facts.map(fact => `<li>${fact}</li>`).join('')}</ul>`)
+    .replace('<p id="ish-property-address"></p>', `<p id="ish-property-address">${escapeHtml(location)}</p>`)
+    .replace('<section><h2>Description</h2><div id="ish-property-description"></div></section>',
+      `<section><h2>Description</h2><div id="ish-property-description">${paragraphs}</div></section>${faq}${related}`);
+  return populated;
 }
 
 async function fetchPropertyTemplate(request, env) {
@@ -385,7 +507,12 @@ async function serveProperty(request, env, slug) {
       });
     }
     const brandAssets = await getBrandAssets(request, env);
-    const html = propertyMetadata(await template.text(), listing, new URL(request.url), brandAssets);
+    const html = propertyMetadata(
+      renderPropertyContent(await template.text(), listing),
+      listing,
+      new URL(request.url),
+      brandAssets
+    );
     const response = new Response(html, {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',

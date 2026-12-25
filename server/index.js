@@ -38,6 +38,26 @@ const {
 const siteConfig = require('../data/site-config.json');
 const brandAssets = require('../data/brand-assets.json');
 const propertyAreas = require('../data/property-areas.json');
+const projectPages = require('../data/project-pages.json');
+
+const businessFaqs = [
+  {
+    question: 'What property services does Island Shoreline provide?',
+    answer: 'Island Shoreline Ltd lists property sales, investment advisory, property development, and estate management among its services. The company is based in Lagos and serves Nigeria and selected markets noted on this site. Contact the team to confirm service availability for your location and requirements.'
+  },
+  {
+    question: 'Where is Island Shoreline located?',
+    answer: 'The published office address is 97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos, Nigeria. Call 0909 171 7821 or email info@ishproperties.com.ng before visiting to confirm opening hours and whether an appointment is needed. The Contact page includes directions and an enquiry form for property and service questions.'
+  },
+  {
+    question: 'How can I confirm a property price or availability?',
+    answer: 'Use the enquiry form on a published property page or contact the team directly. Ask for the latest seller-provided price, availability, payment terms, and any fees in writing. Listings can change, and website information should be confirmed before you make a payment or purchase commitment.'
+  },
+  {
+    question: 'What should I check before buying a property?',
+    answer: "Request current property documents and seller terms, then independently check ownership, title, fees, and the property's physical condition. Ask qualified legal and valuation professionals to review the information before committing. Website listing details are for general information and do not replace independent due diligence."
+  }
+];
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -1072,7 +1092,18 @@ function renderListingPage(html, req, options = {}) {
   const areaIntro = areaName
     ? `<div class="ish-area-page-intro"><p>${escapeXml(options.intro || '')}</p><div class="ish-area-page-cta">${areaCta}</div></div>`
     : '';
+  const relatedProjects = areaName
+    ? projectPages.filter(project => project.areaSlug === options.areaSlug)
+      .map(project => `<li><a href="/projects/${encodeURIComponent(project.slug)}/">${escapeXml(project.name)} in ${escapeXml(project.area)}</a></li>`)
+      .join('')
+    : '';
+  const relatedProjectLinks = relatedProjects
+    ? `<section class="ish-area-project-links" aria-labelledby="ish-area-projects-title"><h2 id="ish-area-projects-title">Property project pages in ${escapeXml(areaName)}</h2><ul>${relatedProjects}</ul></section>`
+    : '';
   const areaBottomCta = areaName ? `<div class="ish-area-page-bottom-cta">${areaCta}</div>` : '';
+  const areaFaq = options.areaFaqs?.length
+    ? renderFaqSection(options.areaFaqs, `Buyer Questions About ${areaName}`)
+    : '';
   const areaFilterAttributes = areaFilter
     ? ` data-area-filter="${escapeXml(areaFilter)}" data-area-label="${escapeXml(areaName)}"`
     : '';
@@ -1083,6 +1114,8 @@ function renderListingPage(html, req, options = {}) {
   const section = `<section class="project-section ish-listing-section pt-80 pb-80">
     <div class="auto-container">
       ${areaIntro}
+      ${relatedProjectLinks}
+      ${areaFaq}
       <div id="ish-listing-app" data-default-layout="${defaultLayout}"${areaFilterAttributes}>
         <form id="ish-listing-filters" class="ish-listing-filters">
           <label>Min price<select name="minPrice" data-price-min><option value="">No minimum</option></select></label>
@@ -1169,14 +1202,30 @@ function renderPropertyPage(html) {
     .replace(/<li>[^<]*<\/li>\s*<\/ul>/i, '<li>Property details</li></ul>'));
   return replaceBalancedSection(html, 'project-details', section);
 }
-function renderSharedSuccessStory() {
-  return `<section class="funfact-section ish-success-story pt-80 pb-80" aria-labelledby="ish-success-story-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-success-story-title" class="h2 title">Our Success Story</h2><p class="ish-success-subtitle">210+ Satisfied Clients</p><p class="ish-success-description">Property guidance built around your goals</p></div><div class="ish-success-stats" role="list"><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="100" data-suffix="+">100+</span></div><div class="ish-success-label">Property Sold</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="210" data-suffix="+">210+</span></div><div class="ish-success-label">Satisfied Clients</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="135" data-suffix="K">135K</span></div><div class="ish-success-label">Solved Tickets</div></div><div class="ish-success-stat" role="listitem"><div class="ish-success-number"><span class="ish-count-number" data-target="9" data-suffix="+">9+</span></div><div class="ish-success-label">Years of Experience</div></div></div></div></section>`;
+function renderCompanyOverview() {
+  const business = siteConfig.business;
+  return `<section class="funfact-section ish-company-overview pt-80 pb-80" aria-labelledby="ish-company-overview-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-company-overview-title" class="h2 title">${escapeXml(siteConfig.brand.name)}</h2><p>${escapeXml(siteConfig.brand.legalName)} provides ${escapeXml(business.services.join(', '))}.</p><p>Office: ${escapeXml(business.address)}</p><p>Areas served: ${escapeXml(business.areaServed.join(', '))}.</p><p>Founded ${escapeXml(business.foundingYear)}.</p></div></div></section>`;
 }
 function renderSharedServices() {
-  return `<section class="services-section ish-services-section pt-80 pb-80" aria-labelledby="ish-services-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-services-title" class="h2 title"><span>Our</span> Services</h2></div><div class="ish-service-cards"><article class="ish-service-card ish-service-sales" role="img" aria-label="Property Sales and Investment Advisory"><div class="ish-service-card-content"><h3>Property Sales &amp; Investment Advisory</h3><p>We source and deliver premium residential, commercial, and mixed-use properties designed to meet the lifestyle and financial goals of our clients.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article><article class="ish-service-card ish-service-development" role="img" aria-label="Property Development"><div class="ish-service-card-content"><h3>Property Development</h3><p>From concept to completion, we develop real estate projects that reflect quality, sustainability, and long-term value.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article><article class="ish-service-card ish-service-management" role="img" aria-label="Estate Management"><div class="ish-service-card-content"><h3>Estate Management</h3><p>Our estate management solutions ensure safety, order, and long-lasting value for properties and communities under our care.</p><a class="ish-service-card-button" href="tel:+2349091717821">Learn More</a></div></article></div></div></section>`;
+  return `<section class="services-section ish-services-section pt-80 pb-80" aria-labelledby="ish-services-title"><div class="auto-container"><div class="sec-title text-center"><h2 id="ish-services-title" class="h2 title"><span>Our</span> Services</h2></div><div class="ish-service-cards"><article class="ish-service-card ish-service-sales"><div class="ish-service-card-content"><h3>Property Sales &amp; Investment Advisory</h3><p>Contact Island Shoreline about property sales and investment advisory. Ask the team to confirm the current service scope and any property details.</p><a class="ish-service-card-button" href="tel:+2349091717821">Call us</a></div></article><article class="ish-service-card ish-service-development"><div class="ish-service-card-content"><h3>Property Development</h3><p>Property development is one of Island Shoreline's stated services. Contact the team for information about a specific project and its current status.</p><a class="ish-service-card-button" href="tel:+2349091717821">Call us</a></div></article><article class="ish-service-card ish-service-management"><div class="ish-service-card-content"><h3>Estate Management</h3><p>Island Shoreline lists estate management among its services. Contact the company to confirm available services and the requirements for a property.</p><a class="ish-service-card-button" href="tel:+2349091717821">Call us</a></div></article></div></div></section>`;
+}
+function renderFaqSection(faqs, heading) {
+  return `<section class="ish-home-faq pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">${escapeXml(heading)}</h2></div><div class="ish-faq-list">${faqs.map(faq => `<details><summary>${escapeXml(faq.question)}</summary><p>${escapeXml(faq.answer)}</p></details>`).join('')}</div></div></section>`;
+}
+function areaBuyerFaqs(area) {
+  return [
+    {
+      question: `How do I find property in ${area.name}?`,
+      answer: `Use this guide to browse Island Shoreline's current published listings in ${area.name}, Lagos. Listing availability can change, so contact the team to confirm a property's current status, location, and seller terms. Request documents and independently verify title and condition before paying or making a purchase commitment.`
+    },
+    {
+      question: `Are prices and property details on this page guaranteed?`,
+      answer: `No. Property listings and search results are informational and may change or become unavailable. Ask Island Shoreline to confirm the current price, availability, fees, payment terms, and supporting documents for a specific property in ${area.name}. Verify ownership and condition with qualified professionals before proceeding with a purchase.`
+    }
+  ];
 }
 function renderHomePage(html) {
-  const hero = `<section class="hero-section"><div class="hero-1 bg-cover" style="background-image: url('/images/banner/hero-bg-1-1.jpg');"><div class="hero-content"><div class="h1 hero-title ish-home-title"><span class="ish-home-animated-line" aria-hidden="true">Think <span class="ish-typewriter-slot"><span class="ish-typewriter-sizer" aria-hidden="true">Citizenship</span><span class="ish-typewriter-word" data-words="Property|Investments|Citizenship|Luxury">Property</span><span class="ish-typewriter-cursor" aria-hidden="true">|</span></span></span><h1 class="ish-home-title-static"><span>Think Island Shoreline</span></h1></div><p class="text">Fastest Growing Real Estate Brand in Nigeria</p><a href="/grid-layout/?layout=grid-3&amp;sort=newest" class="btn-style-two">See our properties <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></a></div><div class="hero-bottom-items"><div class="content"><div class="counter-items"><div class="h2">210+</div><div class="h6">Satisfied Clients</div></div><p class="text">Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria.</p></div><div class="hero-image"><img src="/images/resource/island-shoreline-property.webp" alt="Modern residential building"></div></div></div></section>`;
+  const hero = `<section class="hero-section"><div class="hero-1 bg-cover" style="background-image: url('/images/banner/hero-bg-1-1.jpg');"><div class="hero-content"><div class="h1 hero-title ish-home-title"><span class="ish-home-animated-line" aria-hidden="true">Think <span class="ish-typewriter-slot"><span class="ish-typewriter-sizer" aria-hidden="true">Citizenship</span><span class="ish-typewriter-word" data-words="Property|Investments|Citizenship|Luxury">Property</span><span class="ish-typewriter-cursor" aria-hidden="true">|</span></span></span><h1 class="ish-home-title-static"><span>Think Island Shoreline</span></h1></div><p class="text">Property sales, investment advisory, development and estate management in Lagos and selected markets.</p><a href="/grid-layout/?layout=grid-3&amp;sort=newest" class="btn-style-two">See our properties <span class="arrow-right"><img src="/images/icons/btn-icon-1.png" alt=""></span></a></div><div class="hero-bottom-items"><div class="content"><h2 class="h4">Island Shoreline Ltd</h2><p class="text">Property services from 97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos, Nigeria.</p></div><div class="hero-image"><img src="/images/resource/island-shoreline-property.webp" alt="Modern residential building"></div></div></div></section>`;
   const heroSocialLinks = [
     { name: 'Instagram', url: 'https://www.instagram.com/ishproperties' },
     { name: 'LinkedIn', url: 'https://www.linkedin.com/company/island-shoreline-ltd/' },
@@ -1196,10 +1245,11 @@ function renderHomePage(html) {
   const listings = listingRows().slice(0, 6).map(item => renderListingCard(item, 'grid')).join('');
   const posts = postRows().slice(0, 3).map(renderPostCard).join('');
   const reviews = `<section id="google-reviews" class="ish-google-reviews pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">What Our Clients Say</h2><p>Real reviews from our clients on Google.</p></div><div class="google-reviews-widget"><div class="elfsight-app-6adbcc67-8456-4806-9a6c-d2a7a7209e72" data-elfsight-app-lazy></div></div></div></section>`;
-  const faq = `<section class="ish-home-faq pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Frequently Asked Questions</h2></div><div class="ish-faq-list"><details><summary>What property services does Island Shoreline provide?</summary><p>Island Shoreline provides property sales, investment advisory, property development and estate management in Lagos and selected markets.</p></details><details><summary>Where is Island Shoreline located?</summary><p>Our office is at 97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos.</p></details><details><summary>Can I enquire about a property?</summary><p>Yes. Open a listing to view its details and use the Enquire button to contact our team.</p></details><details><summary>Do you help with property investment opportunities?</summary><p>Yes. Our team advises Nigerian and international clients on property acquisition, investment opportunities and market selection.</p></details></div></div></section>`;
-  const successStory = renderSharedSuccessStory();
+  const faq = renderFaqSection(businessFaqs, 'Frequently Asked Questions');
+  const companyOverview = renderCompanyOverview();
   const services = renderSharedServices();
-  const rest = `${successStory}${services}<section id="clients" class="client-section ish-clients-section pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Some Of Our Clients</h2></div>${renderClientLogos()}</div></section>${reviews}<section id="featured-properties" class="project-section ish-featured-properties pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Featured Properties</h2></div><div class="row ish-featured-property-row">${listings || '<p>Content coming soon.</p>'}</div></div></section>${faq}<section class="blog-section-three pt-80 pb-80"><div class="auto-container"><div class="sec-title"><h2 class="h2 title">Blog</h2></div><div class="row">${posts || '<p>Content coming soon.</p>'}</div></div></section>`;
+  const projectLinks = `<section class="ish-featured-projects pt-80 pb-80"><div class="auto-container"><h2 class="h2 title">Project information</h2><ul>${projectPages.map(project => `<li><a href="/projects/${encodeURIComponent(project.slug)}/">${escapeXml(project.name)} — ${escapeXml(project.location)}</a></li>`).join('')}</ul></div></section>`;
+  const rest = `${companyOverview}${services}${projectLinks}<section id="clients" class="client-section ish-clients-section pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Some Of Our Clients</h2></div>${renderClientLogos()}</div></section>${reviews}<section id="featured-properties" class="project-section ish-featured-properties pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Featured Properties</h2></div><div class="row ish-featured-property-row">${listings || '<p>Content coming soon.</p>'}</div></div></section>${faq}<section class="blog-section-three pt-80 pb-80"><div class="auto-container"><div class="sec-title"><h2 class="h2 title">Blog</h2></div><div class="row">${posts || '<p>Content coming soon.</p>'}</div></div></section>`;
   const featuredProperties = listings
     ? `<section id="featured-properties" class="project-section ish-featured-properties pt-80 pb-80"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Featured Properties</h2></div><div class="row ish-featured-property-row">${listings}</div></div></section>`
     : '';
@@ -1375,12 +1425,13 @@ function renderContactPage(html, req) {
     : html;
 }
 function renderAboutPage(html) {
-  const story = 'Founded and registered in 2016, Island Shoreline Property Ltd has grown to become one of the fastest-growing and most trusted real estate brands in Nigeria. Over the years, we have built a strong reputation for integrity, reliability, and excellence—values that guide every project we deliver and every client we serve.';
+  const story = `${siteConfig.brand.name} (${siteConfig.brand.legalName}) provides ${siteConfig.business.services.join(', ').toLowerCase()}. The company lists Lagos, Nigeria, and Dubai among its service areas. Its published office address is ${siteConfig.business.address}.`;
   const values = 'Integrity: We maintain transparency, honesty, and professionalism in all our dealings. Excellence: We strive to exceed expectations in the quality of our services and developments. Client focus: Our clients are at the heart of everything we do. Their satisfaction and success drive our operations. Innovation: We embrace modern solutions and strategies that enhance the real estate journey for our clients.';
   const vision = 'To be a leading real estate brand in Africa, recognized for redefining property investment and delivering exceptional value to clients and investors.';
   let sections = `<section class="about-section-two fix pt-120 pb-90 bg-white"><div class="container"><div class="row"><div class="col-lg-7"><div class="sec-title"><div class="h6 sub-title">About Us</div><h2 class="h2 title"><span>About</span> Island Shoreline Property Ltd</h2></div><div class="default-tabs tabs-box"><div class="tab-btns tab-buttons"><button data-tab="#ish-who-we-are" class="tab-btn active-btn">Who we are</button><button data-tab="#ish-values" class="tab-btn">Our values</button><button data-tab="#ish-vision" class="tab-btn">Our vision</button></div><div class="tabs-content"><div class="tab active-tab" id="ish-who-we-are"><div class="tab-inner-content"><p>${escapeXml(story)}</p></div></div><div class="tab" id="ish-values"><div class="tab-inner-content"><p>${escapeXml(values)}</p></div></div><div class="tab" id="ish-vision"><div class="tab-inner-content"><p>${escapeXml(vision)}</p></div></div></div></div><a href="/about.html" class="btn-style-two">More About Us</a></div><div class="col-lg-5"><div class="circle-text-wrap"><img class="circle-text" src="/images/ish-properties-logo.svg" alt="Island Shoreline Properties logo"></div></div></div></div></section>
-  ${renderSharedSuccessStory()}
+  ${renderCompanyOverview()}
   ${renderSharedServices()}
+  ${renderFaqSection(businessFaqs, 'Buyer and Company Questions')}
   <section id="clients" class="client-section ish-clients-section pt-80 pb-80" data-clients-only="true"><div class="auto-container"><div class="sec-title text-center"><h2 class="h2 title">Some Of Our Clients</h2></div>${renderClientLogos()}</div></section>`;
   sections = sections.replace('<div class="col-lg-5"><div class="circle-text-wrap"><img class="circle-text" src="/images/ish-properties-logo.svg" alt="Island Shoreline Properties logo"></div></div>', '<div class="col-lg-5"><div class="circle-text-wrap"><img class="circle-text" src="/images/ish-properties-logo.svg" alt="Island Shoreline Properties logo"></div><img class="w-100" src="/images/resource/island-shoreline-property.webp" alt="Modern residential building"></div>');
   const titleStart = html.indexOf('<section class="page-title"');
@@ -1393,16 +1444,59 @@ function renderAboutPage(html) {
   const footer = html.slice(footerStart);
   return `${prefix}${pageTitle}${sections}${footer}`;
 }
+function projectBuyerFaqs(project) {
+  return [
+    {
+      question: `Where is ${project.name} located?`,
+      answer: `The earlier property URL identifies ${project.name} in ${project.location}. This page does not independently verify a street address, legal title, construction status, or current availability. Contact Island Shoreline to request current project details and supporting documents, then confirm those details with the seller before making a purchase decision.`
+    },
+    {
+      question: `What is the current price of ${project.name}?`,
+      answer: `No verified price or payment terms are published on this project page. Contact Island Shoreline to request the seller's current price, availability, applicable fees, and written payment conditions for ${project.name}. Confirm the details and supporting documents independently; do not rely on an older listing or cached search result when deciding whether to proceed.`
+    },
+    {
+      question: `How can I enquire about ${project.name}?`,
+      answer: `To ask about ${project.name}, use the Contact page or call ${siteConfig.business.phoneDisplay}. Include the project name and ask for current status, pricing, and documents. This site does not verify an active offer for this project; request written details directly and complete legal and financial checks before paying or committing.`
+    }
+  ];
+}
+function renderProjectPage(html, project) {
+  const faqs = projectBuyerFaqs(project);
+  const titleSection = `<section class="page-title"><div class="large-container"><div class="title-outer text-center"><h1 class="h1 title">${escapeXml(project.name)}</h1><ul class="page-breadcrumb"><li><a href="/">Home</a></li><li><a href="/grid-layout/">Projects</a></li><li>${escapeXml(project.name)}</li></ul></div></div></section>`;
+  const content = `<section class="about-section-two fix pt-120 pb-90 bg-white"><div class="container"><article class="ish-project-overview"><p class="ish-project-location">${escapeXml(project.location)}</p><h2 class="h2 title">${escapeXml(project.name)}: project information</h2><p>Earlier property URLs identify ${escapeXml(project.name)} in ${escapeXml(project.location)}. Current sale status, price, and project specifications are not independently verified on this page. Contact Island Shoreline for updated written information before making a purchase decision.</p><p><strong>Island Shoreline Ltd</strong> (${escapeXml(siteConfig.brand.legalName)}) provides ${escapeXml(siteConfig.business.services.join(', ').toLowerCase())}. Contact the team to confirm the current scope of services and project information.</p></article></div></section>${renderFaqSection(faqs, 'Buyer Questions')}<section class="ish-related-project-links pt-50 pb-50"><div class="auto-container"><h2 class="h3">Explore this area</h2><ul><li><a href="/areas/${encodeURIComponent(project.areaSlug)}/">${escapeXml(project.area)} property guide</a></li><li><a href="/grid-layout/?q=${encodeURIComponent(project.area)}">Browse current property listings in ${escapeXml(project.area)}</a></li><li><a href="/contact/">Contact Island Shoreline about ${escapeXml(project.name)}</a></li></ul></div></section>`;
+  const pageTitle = html.match(/<section class="page-title"[\s\S]*?<\/section>/i)?.[0];
+  if (pageTitle) html = html.replace(pageTitle, titleSection);
+  return replaceMainContent(html, content);
+}
+function listingBuyerFaqs(listing) {
+  return [
+    {
+      question: `What should I confirm before buying ${listing.title || 'this property'}?`,
+      answer: 'Review the details published on this page, including price, features, location, and any available documents. Ask Island Shoreline to confirm current availability, title or ownership records, fees, and payment terms in writing. Independently verify legal, valuation, and property-condition information before paying or making a purchase commitment.'
+    },
+    {
+      question: 'How can I enquire about this property?',
+      answer: `Use the enquiry form on this page or call ${siteConfig.business.phoneDisplay}. Mention the listing title and your preferred contact method. The team can respond with information available at that time, but the site does not guarantee availability; request written terms and confirm the seller's documents before proceeding.`
+    }
+  ];
+}
 function renderListingDetails(html, listing) {
   const images = [listing.coverImage, ...(Array.isArray(listing.images) ? listing.images.map(image => image?.url || image?.src || image) : [])]
     .filter(Boolean).map(image => safeMediaUrl(image));
   const gallery = images.length ? images : ['/images/resource/property-placeholder.svg'];
   const title = listing.title || 'Property listing';
+  const faqs = listingBuyerFaqs(listing);
   const media = gallery.map(image => `<img src="${escapeXml(image)}" alt="${escapeXml(title)}">`).join('');
   const documents = Array.isArray(listing.documents) && listing.documents.length
     ? `<ul>${listing.documents.map(doc => `<li><a href="${escapeXml(safeMediaUrl(doc.url || doc))}" download>${escapeXml(doc.name || doc.title || 'Download document')}</a></li>`).join('')}</ul>`
     : '<p>Content coming soon.</p>';
   const locationPrivacy = listing.location_privacy || 'exact';
+  const areaName = [listing.area, listing.address, listing.city, listing.state]
+    .filter(Boolean).join(' ').toLowerCase();
+  const relatedArea = propertyAreas.find(area => areaName.includes(area.name.toLowerCase()));
+  const relatedAreaLink = relatedArea
+    ? `<section class="ish-related-project-links"><h2 class="h3">Explore ${escapeXml(relatedArea.name)}</h2><p><a href="/areas/${encodeURIComponent(relatedArea.slug)}/">Read the ${escapeXml(relatedArea.name)} property guide</a></p></section>`
+    : '';
   const building = listing.buildingDetails || listing.building || {};
   const buildingText = typeof building === 'string' ? building : Object.entries(building).map(([key, value]) => `${key}: ${value}`).join(' · ');
   const listingUrl = `${siteConfig.siteUrl.replace(/\/$/, '')}/property/${encodeURIComponent(listing.slug || '')}/`;
@@ -1426,15 +1520,16 @@ function renderListingDetails(html, listing) {
       offers: { '@type': 'Offer', price: Number(listing.price), priceCurrency: 'NGN', availability: 'https://schema.org/InStock' }
     } : {})
   });
-  const detail = `<script type="application/ld+json">${listingJsonLd}</script><section class="project-details pt-120 pb-120" data-listing-detail><div class="auto-container">
+  const detail = `<section class="project-details pt-120 pb-120" data-listing-detail><div class="auto-container">
     <div class="ish-listing-gallery">${media}</div><div class="row"><div class="col-lg-8"><h2 class="h2 title">${escapeXml(title)}</h2><p class="ish-listing-price">${escapeXml(listingPrice(listing))}</p><p>${listing.beds ? `${escapeXml(listing.beds)} Bedrooms` : 'Content coming soon'}${listing.baths ? ` · ${escapeXml(listing.baths)} Bathrooms` : ''}</p>
     <h2 class="h3">Basics</h2><dl class="ish-listing-basics"><dt>Date added</dt><dd>${escapeXml(listing.dateAdded || listing.createdAt || 'Content coming soon')}</dd><dt>Category</dt><dd>${escapeXml(listing.status || listing.purpose || 'Content coming soon')}</dd><dt>Type</dt><dd>${escapeXml(listing.type || 'Content coming soon')}</dd></dl>
-    <h2 class="h3">Description</h2><div>${listing.description ? listing.description : '<p>Content coming soon.</p>'}</div>
+    <h2 class="h3">Description</h2><div>${listing.description ? cleanHtml(listing.description) : '<p>Property description has not been provided.</p>'}</div>${renderFaqSection(faqs, 'Buyer Questions')}${relatedAreaLink}
     <h2 class="h3">Building Details</h2><p>${escapeXml(buildingText || 'Content coming soon.')}</p>
     <h2 class="h3">Documents</h2>${documents}
     <div class="ish-share-box"><h2 class="h3">Share this property</h2><button type="button" class="theme-btn btn-style-one" data-share-property>Share</button><button type="button" class="theme-btn btn-style-one" data-copy-property>Copy link</button><p role="status"></p></div></div>
     <aside class="col-lg-4"><form class="ish-enquiry-form"><h2 class="h3">Ask an Agent</h2><label>Name<input name="name" required maxlength="120"></label><label>Email<input name="email" type="email" required maxlength="254"></label><label>Phone<input name="phone" maxlength="40"></label><label>Message<textarea name="message" required maxlength="5000"></textarea></label><label class="ish-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><button class="theme-btn btn-style-one" type="submit">Send enquiry</button><p role="status"></p></form></aside></div></div></section>`;
-  return html.replace(/<section class="project-details[^"]*">[\s\S]*?<\/section>/i, detail);
+  return replaceBalancedSection(html, 'project-details', detail)
+    .replace('</head>', `<script type="application/ld+json">${listingJsonLd.replace(/</g, '\\u003c')}</script></head>`);
 }
 function countryDraftFromNavigation(kind, slug) {
   const config = JSON.parse(fs.readFileSync(navigationFile, 'utf8'));
@@ -1617,6 +1712,7 @@ app.get('/sitemap-pages.xml', (_req, res) => {
   const entries = [
     '/', '/about/', '/brochures/', '/contact/', '/blog/', '/grid-layout/',
     '/privacy-policy/', '/terms-of-use/',
+    ...projectPages.map(project => `/projects/${project.slug}/`),
     ...propertyAreas.map(area => `/areas/${area.slug}/`)
   ].map(pagePath => ({ path: pagePath }));
   for (const row of db.prepare("SELECT slug, updated_at FROM content WHERE kind='post' AND status='Published' AND deleted_at IS NULL ORDER BY updated_at DESC").all()) {
@@ -1674,6 +1770,10 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/') || req.path.startsWith('/admin')) return next();
   const requestedPath = req.path;
   const query = new URLSearchParams(req.url.split('?')[1] || '');
+  if ((query.has('p') || query.has('page_id')) && requestedPath === '/') {
+    return res.status(410).set('X-Robots-Tag', 'noindex, nofollow')
+      .type('text').send('This legacy WordPress page is no longer available.');
+  }
   if (/^\/property\.html$/i.test(requestedPath)) {
     if (query.has('slug') && query.get('slug')) {
       const slug = query.get('slug');
@@ -1684,6 +1784,9 @@ app.use((req, res, next) => {
   }
   if (/^\/wp-content\/uploads\/2025\/11\/ISH-Profile-2024\.pdf-1\.pdf$/i.test(requestedPath)) {
     return res.redirect(301, '/documents/island-shoreline-profile-2024.pdf');
+  }
+  if (/^\/wp-content\/uploads\/.+\.pdf$/i.test(requestedPath)) {
+    return res.redirect(301, '/brochures/');
   }
   if (/^\/(?:wp-admin|wp-login\.php|wp-json|wp-includes|wp-content|xmlrpc\.php|feed)(?:\/|$)/i.test(requestedPath)) {
     return res.status(410).type('text').send('This legacy WordPress endpoint is no longer available.');
@@ -1736,7 +1839,7 @@ app.use((req, res, next) => {
     const queryText = req.url.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
     return res.redirect(301, destination + (queryText && !destination.includes('?') ? `?${queryText}` : ''));
   }
-  if (/^\/(?:about|contact|blog|grid-layout|list-layout|map-view|privacy-policy|terms-of-use|citizenship\/[^/]+|residency\/[^/]+|property\/[^/]+|areas\/[^/]+)$/.test(requestedPath)) {
+  if (/^\/(?:about|contact|blog|grid-layout|list-layout|map-view|privacy-policy|terms-of-use|citizenship\/[^/]+|residency\/[^/]+|property\/[^/]+|projects\/[^/]+|areas\/[^/]+)$/.test(requestedPath)) {
     return res.redirect(301, `${requestedPath}/${req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}`);
   }
   if (requestedPath === '/404.html') return next();
@@ -1766,11 +1869,13 @@ function normalizePublicBranding(html, requestPath) {
     return marker;
   });
   if (!isLegalPage) normalized = normalizeBrandCopy(normalized);
+  normalized = normalized
+    .replace(/Founded and registered in 2016, Island Shoreline Ltd is one of the fastest-growing and most trusted real estate brands in Nigeria\./gi,
+      'Island Shoreline Ltd was founded in 2016.')
+    .replace(/Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria\./g,
+      'Island Shoreline Ltd was founded in 2016.');
   if (requestPath !== '/about/') {
-    normalized = normalized.replace(
-      /Founded and registered in 2016, Island Shoreline is one of the fastest growing Real Estate Brands in Nigeria\./g,
-      'Island Shoreline Ltd.'
-    );
+    normalized = normalized.replace(/Island Shoreline Ltd was founded in 2016\./g, 'Island Shoreline Ltd.');
   }
   normalized = normalized.replace(/<img\b(?=[^>]*\bclass=["'][^"']*\bcircle-text\b)[^>]*>/gi, image =>
     image.replace(/\s+alt=(["'])[^"']*\1/i, ' alt=""')
@@ -1843,7 +1948,7 @@ function setMeta(html, title, description, image, url, options = {}) {
     .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const metaDescription = plainDescription.length > 155 ? `${plainDescription.slice(0, 152).trimEnd()}...` : plainDescription;
   const baseUrl = siteConfig.siteUrl.replace(/\/$/, '');
-  const canonicalUrl = `${baseUrl}${requestPath === '/' ? '/' : requestPath}`;
+  const canonicalUrl = `${baseUrl}${requestPath === '/' ? '/' : requestPath.replace(/\/+$/, '') + '/'}`;
   const defaultImage = new URL(`/og/${brandAssets.defaultShareImage}`, baseUrl).href;
   const imageUrl = (() => {
     try {
@@ -1944,22 +2049,16 @@ function setMeta(html, title, description, image, url, options = {}) {
           height: 512
         },
         image: defaultImage,
-        description: 'Nigeria real estate brokerage providing property sales, investment advisory, property development and estate management.',
-        foundingDate: '2016',
+        description: `${siteConfig.brand.name} provides ${siteConfig.business.services.join(', ').toLowerCase()}.`,
+        foundingDate: String(siteConfig.business.foundingYear),
         telephone: siteConfig.business.phoneLink,
         email: siteConfig.business.email,
-        address: {
-          '@type': 'PostalAddress',
-          streetAddress: '97 Adeola Odeku St',
-          addressLocality: 'Lagos',
-          addressRegion: 'Lagos',
-          postalCode: '106104',
-          addressCountry: 'NG'
-        },
+        address: { '@type': 'PostalAddress', ...siteConfig.business.structuredAddress },
         ...(siteConfig.business.coordinates.verified ? {
           geo: { '@type': 'GeoCoordinates', latitude: siteConfig.business.coordinates.latitude, longitude: siteConfig.business.coordinates.longitude }
         } : {}),
-        areaServed: ['Lagos', 'Nigeria', 'Dubai'],
+        areaServed: siteConfig.business.areaServed,
+        knowsAbout: siteConfig.business.services,
         openingHoursSpecification: [{
           '@type': 'OpeningHoursSpecification',
           dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
@@ -2005,6 +2104,7 @@ function setMeta(html, title, description, image, url, options = {}) {
           if (segments.length) {
             const first = segments[0];
             if (first === 'blog') crumbs.push({ name: 'Blog', url: `${baseUrl}/blog/` });
+            else if (first === 'projects') crumbs.push({ name: 'Projects', url: `${baseUrl}/grid-layout/` });
             else if (['grid-layout', 'list-layout', 'map-view', 'property'].includes(first)) crumbs.push({ name: 'Listings', url: `${baseUrl}/grid-layout/` });
             else if (first === 'citizenship') crumbs.push({ name: 'Citizenship', url: `${baseUrl}/citizenship/` });
             else if (first === 'residency') crumbs.push({ name: 'Residency', url: `${baseUrl}/residency/` });
@@ -2021,16 +2121,16 @@ function setMeta(html, title, description, image, url, options = {}) {
           }));
         })()
       }
-      , ...(requestPath === '/' ? [{
+      , ...((options.faqs || (requestPath === '/' ? businessFaqs : [])).length ? [{
         '@type': 'FAQPage',
-        '@id': `${baseUrl}/#faq`,
-        mainEntity: [
-          { '@type': 'Question', name: 'What property services does Island Shoreline provide?', acceptedAnswer: { '@type': 'Answer', text: 'Island Shoreline provides property sales, investment advisory, property development and estate management in Lagos and selected markets.' } },
-          { '@type': 'Question', name: 'Where is Island Shoreline located?', acceptedAnswer: { '@type': 'Answer', text: 'The office is at 97 Adeola Odeku St, Eti-Osa, Lagos 106104, Lagos.' } },
-          { '@type': 'Question', name: 'Can I enquire about a property?', acceptedAnswer: { '@type': 'Answer', text: 'Yes. Open a listing to view its details and use the Enquire button to contact the team.' } },
-          { '@type': 'Question', name: 'Do you help with property investment opportunities?', acceptedAnswer: { '@type': 'Answer', text: 'Yes. The team advises Nigerian and international clients on property acquisition, investment opportunities and market selection.' } }
-        ]
-      }] : [])
+        '@id': `${canonicalUrl}#faq`,
+        mainEntity: (options.faqs || businessFaqs).map(faq => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: { '@type': 'Answer', text: faq.answer }
+        }))
+      }] : []),
+      ...(options.article ? [options.article] : [])
     ]
   }).replace(/</g, '\\u003c');
   html = html.replace(/<base\b[^>]*>/gi, '');
@@ -2089,7 +2189,8 @@ const publicPageKeys = {
   '/blog.html': 'blog',
   '/news-grid.html': 'blog',
   '/page-404.html': 'notFound',
-  ...Object.fromEntries(propertyAreas.map(area => [`/areas/${area.slug}/`, 'area']))
+  ...Object.fromEntries(propertyAreas.map(area => [`/areas/${area.slug}/`, 'area'])),
+  ...Object.fromEntries(projectPages.map(project => [`/projects/${project.slug}/`, 'project']))
 };
 const publicPageFiles = {
   '/': 'index.html',
@@ -2123,7 +2224,8 @@ const publicPageFiles = {
   '/blog.html': 'news-grid.html',
   '/news-grid.html': 'news-grid.html',
   '/page-404.html': 'page-404.html',
-  ...Object.fromEntries(propertyAreas.map(area => [`/areas/${area.slug}/`, 'page-projects.html']))
+  ...Object.fromEntries(propertyAreas.map(area => [`/areas/${area.slug}/`, 'page-projects.html'])),
+  ...Object.fromEntries(projectPages.map(project => [`/projects/${project.slug}/`, 'page-about.html']))
 };
 app.get(Object.keys(publicPageKeys), (req, res, next) => {
   const file = publicPageFiles[req.path];
@@ -2132,6 +2234,9 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
     const pageKey = publicPageKeys[req.path];
     const areaPage = pageKey === 'area'
       ? propertyAreas.find(area => req.path === `/areas/${area.slug}/`)
+      : null;
+    const projectPage = pageKey === 'project'
+      ? projectPages.find(project => req.path === `/projects/${project.slug}/`)
       : null;
     const settings = getSection('settings');
     const seo = getSection('seo').pages?.[pageKey] || {};
@@ -2143,6 +2248,7 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       listings: req.path === '/grid-layout/' ? 'Lagos Properties for Sale' : req.path === '/list-layout/' ? 'List layout' : req.path === '/map-view/' ? 'Map view' : 'Listings',
       property: 'Property details',
       listing: 'Property details',
+      project: projectPage?.seoTitle || projectPage?.name || 'Project information',
       blog: 'Blog',
       post: 'Blog article',
       privacy: 'Privacy Policy',
@@ -2166,24 +2272,34 @@ app.get(Object.keys(publicPageKeys), (req, res, next) => {
       privacy: 'Learn how ISH Properties collects, uses, protects and retains personal information on this website.',
       terms: 'Read the terms that apply to use of the ISH Properties website and its property information.'
     };
-    const description = seo.description || areaPage?.seoDescription || areaPage?.intro || descriptions[pageKey] || settings.tagline || 'Island Shoreline Property Ltd - real estate in Nigeria.';
+    const description = seo.description || projectPage?.seoDescription || areaPage?.seoDescription || areaPage?.intro || descriptions[pageKey] || settings.tagline || 'Island Shoreline Ltd - real estate in Nigeria.';
     if (pageKey === 'home') html = renderHomePage(html);
     if (pageKey === 'listings') html = renderListingPage(html, req);
     if (pageKey === 'area' && areaPage) {
       html = renderListingPage(html, req, {
         title: `Buy Property in ${areaPage.name}`,
         areaName: areaPage.name,
+        areaSlug: areaPage.slug,
         areaFilter: areaPage.name,
-        intro: areaPage.intro
+        intro: areaPage.intro,
+        areaFaqs: areaBuyerFaqs(areaPage)
       });
     }
     if (pageKey === 'property') html = renderPropertyPage(html);
+    if (pageKey === 'project' && projectPage) html = renderProjectPage(html, projectPage);
     if (pageKey === 'about') html = renderAboutPage(html);
     if (pageKey === 'blog') html = renderBlogIndex(html, req);
     if (pageKey === 'contact') html = renderContactPage(html, req);
     if (pageKey === 'privacy' || pageKey === 'terms') html = renderLegalPage(html, pageKey);
     if (pageKey === 'notFound') html = renderNotFoundPage(html);
-    const rendered = setMeta(html, seo.title || baseTitle, description, seo.openGraphImage, currentUrl(req));
+    const metadataOptions = pageKey === 'project' && projectPage
+      ? { faqs: projectBuyerFaqs(projectPage) }
+      : pageKey === 'home' || pageKey === 'about'
+        ? { faqs: businessFaqs }
+        : pageKey === 'area' && areaPage
+          ? { faqs: areaBuyerFaqs(areaPage) }
+        : {};
+    const rendered = setMeta(html, seo.title || projectPage?.seoTitle || baseTitle, description, seo.openGraphImage, currentUrl(req), metadataOptions);
     res.status(pageKey === 'notFound' ? 404 : 200).type('html').send(rendered);
   });
 });
@@ -2208,10 +2324,10 @@ app.get(['/blog/:slug', '/blog/:slug.html'], (req, res, next) => {
         '@type': 'Article',
         headline: post.title,
         description: String(post.excerpt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
-        author: { '@type': 'Organization', name: post.author || siteConfig.business.name },
+        author: { '@type': 'Organization', name: siteConfig.brand.name },
         datePublished: post.publishAt || post.date || undefined,
         image: new URL(shareImage || `/og/${brandAssets.defaultShareImage}`, siteConfig.siteUrl).href,
-        mainEntityOfPage: currentUrl(req)
+        mainEntityOfPage: `${siteConfig.siteUrl.replace(/\/$/, '')}/blog/${encodeURIComponent(post.slug)}/`
       }).replace(/</g, '\\u003c');
       rendered = rendered.replace('</head>', `<script type="application/ld+json">${article}</script></head>`);
       res.type('html').send(rendered);
@@ -2226,23 +2342,16 @@ app.get(['/property/:slug', '/listing/:slug', '/listings/:slug', '/listings/:slu
   if (!property) return servePropertyNotFound(req, res, next);
   fs.readFile(path.join(siteDirectory, 'page-project-details.html'), 'utf8', (error, html) => {
     if (error) return next(error);
-    html = renderPropertyPage(html);
+    html = renderListingDetails(renderPropertyPage(html), property);
     const titleSection = html.match(/<section class="page-title"[\s\S]*?<\/section>/i)?.[0];
     if (titleSection) html = html.replace(titleSection, titleSection
       .replace(/<div class="h1 title">[\s\S]*?<\/div>/i, `<h1 class="h1 title">${escapeXml(property.title || 'Property details')}</h1>`)
       .replace(/<li>[^<]*<\/li>\s*<\/ul>/i, `<li>${escapeXml(property.title || 'Property details')}</li></ul>`));
     const image = (property.images || []).map(item => item?.url || item?.src || item).find(Boolean) || property.coverImage || '';
-    const rendered = setMeta(html, property.seoTitle || property.title, property.seoDescription || property.description || property.excerpt, image, currentUrl(req));
-    const structured = JSON.stringify({
-      '@context': 'https://schema.org',
-      '@type': 'RealEstateListing',
-      name: property.title,
-      url: currentUrl(req),
-      description: String(property.description || property.excerpt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
-      image: (property.images || []).map(item => safeMediaUrl(item?.url || item?.src || item)).filter(Boolean),
-      ...(property.price != null ? { offers: { '@type': 'Offer', price: Number(property.price), priceCurrency: 'NGN', availability: property.status === 'Sold' ? 'https://schema.org/SoldOut' : 'https://schema.org/InStock' } } : {})
-    }).replace(/</g, '\\u003c');
-    res.type('html').send(rendered.replace('</head>', `<script type="application/ld+json">${structured}</script></head>`));
+    const rendered = setMeta(html, property.seoTitle || property.title, property.seoDescription || property.description || property.excerpt, image, currentUrl(req), {
+      faqs: listingBuyerFaqs(property)
+    });
+    res.type('html').send(rendered);
   });
 });
 app.get('/404.html', (req, res, next) => {
